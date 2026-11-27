@@ -154,9 +154,9 @@ function CreateTripDialog({ onClose, onCreated }: TripDialogProps) {
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} />
           </label>
           {error && <p className="modal-error" role="alert">{error}</p>}
-          <div className="modal-actions">
+          <div className="modal-footer">
             <button type="button" className="button-secondary" onClick={onClose}>取消</button>
-            <button type="submit" disabled={saving || !name.trim()}>{saving ? '创建中…' : '创建旅行'}</button>
+            <button type="submit" className="button-primary" disabled={saving || !name.trim()}>{saving ? '创建中…' : '创建旅行'}</button>
           </div>
         </form>
       </section>
@@ -444,13 +444,19 @@ export function TripsPage({ active, tripId }: { active: boolean; tripId: number 
         />
       )}
 
-      {openLogicalPhotoId !== null && (
-        <PhotoDetailDialog
-          logicalPhotoId={openLogicalPhotoId}
-          onClose={() => setOpenLogicalPhotoId(null)}
-          onFavoriteChanged={(logicalPhotoId, favorite) => favorites.setFavoriteValue(logicalPhotoId, favorite)}
-        />
-      )}
+      {openLogicalPhotoId !== null && (() => {
+        const openIdx = photos.findIndex((p) => p.id === openLogicalPhotoId)
+        return (
+          <PhotoDetailDialog
+            logicalPhotoId={openLogicalPhotoId}
+            onClose={() => setOpenLogicalPhotoId(null)}
+            onFavoriteChanged={(logicalPhotoId, favorite) => favorites.setFavoriteValue(logicalPhotoId, favorite)}
+            onPrev={openIdx > 0 ? () => setOpenLogicalPhotoId(photos[openIdx - 1].id) : undefined}
+            onNext={openIdx >= 0 && openIdx + 1 < photos.length ? () => setOpenLogicalPhotoId(photos[openIdx + 1].id) : undefined}
+            positionLabel={openIdx >= 0 ? `${openIdx + 1} / ${photos.length}` : undefined}
+          />
+        )
+      })()}
     </main>
   )
 }

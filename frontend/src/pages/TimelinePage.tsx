@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getTimelineSummary } from '../api/timeline'
+import { CalendarMonthView, MemoriesRetrospectView } from '../components/CalendarMemoriesView'
 import { DayPhotosDialog } from '../components/DayPhotosDialog'
 import { PhotoStack } from '../components/PhotoStack'
 import { MAX_PULSE_ZOOM, pulseZoomLabel } from '../components/TimelinePulse'
@@ -7,6 +8,8 @@ import { TimelineRiver } from '../components/TimelineRiver'
 import type { PulseDay } from '../components/TimelinePulse'
 import type { TimelineSummary } from '../types/timeline'
 import '../timeline-v2.css'
+
+type TimelineTab = 'river' | 'calendar' | 'memories'
 
 interface PlaceTotal {
   place_id: number
@@ -16,6 +19,13 @@ interface PlaceTotal {
 
 const PLACE_COLORS = ['#2f6f4f', '#b07d3f', '#4a7f8c', '#8a5a86', '#7a8a3f', '#b1543f', '#5b6bb0', '#3f8a73']
 const nameCollator = new Intl.Collator('zh-Hans', { numeric: true })
+
+function readTimelineTabFromHash(): TimelineTab {
+  const query = window.location.hash.split('?')[1] ?? ''
+  const tab = new URLSearchParams(query).get('tab')
+  if (tab === 'calendar' || tab === 'memories') return tab
+  return 'river'
+}
 
 function placeColor(placeId: number): string {
   return PLACE_COLORS[Math.abs(Math.round(placeId)) % PLACE_COLORS.length]
@@ -79,10 +89,34 @@ export function TimelinePage({ active }: { active: boolean }) {
   const [error, setError] = useState<string | null>(null)
   const [openDay, setOpenDay] = useState<string | null>(null)
   const [zoom, setZoom] = useState(0)
+  const [tab, setTab] = useState<TimelineTab>(() => readTimelineTabFromHash())
 
   useEffect(() => {
     if (!active) setOpenDay(null)
+    else setTab(readTimelineTabFromHash())
   }, [active])
+
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash.startsWith('#/timeline')) {
+        setTab(readTimelineTabFromHash())
+      }
+    }
+    window.addEventListener('hashchange', onHash)
+    window.addEventListener('popstate', onHash)
+    return () => {
+      window.removeEventListener('hashchange', onHash)
+      window.removeEventListener('popstate', onHash)
+    }
+  }, [])
+
+  const selectTab = (next: TimelineTab) => {
+    setTab(next)
+    const target = next === 'river' ? '#/timeline' : `#/timeline?tab=${next}`
+    if (window.location.hash !== target && window.location.hash.startsWith('#/timeline')) {
+      window.history.replaceState(null, '', target)
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -114,9 +148,46 @@ export function TimelinePage({ active }: { active: boolean }) {
         <div>
           <p className="eyebrow">PhotoLibrary</p>
           <h1>时间线</h1>
-          <p className="page-subtitle">河面按真实日期流动，起伏是当天的拍摄量；引线旁是代表照片、地点和旅行章节。</p>
+          <p className="page-subtitle">
+            {tab === 'river'
+              ? '河面按真实日期流动，起伏是当天的拍摄量；引线旁是代表照片、地点和旅行章节。'
+              : tab === 'calendar'
+                ? '按月历网格浏览每一个拍摄日，封面缩略图与当日张数一目了然。'
+                : '回看历史同月同日或相近时节的快门瞬间。'}
+          </p>
         </div>
-        {summary && <p className="library-total">共 {summary.total.toLocaleString()} 张照片</p>}
+        <div className="heading-actions">
+          <div className="segmented-switch" role="tablist" aria-label="时间线视图切换">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'river'}
+              className={tab === 'river' ? 'segmented-active' : ''}
+              onClick={() => selectTab('river')}
+            >
+              时间长河
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'calendar'}
+              className={tab === 'calendar' ? 'segmented-active' : ''}
+              onClick={() => selectTab('calendar')}
+            >
+              月历视图
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'memories'}
+              className={tab === 'memories' ? 'segmented-active' : ''}
+              onClick={() => selectTab('memories')}
+            >
+              往年今日
+            </button>
+          </div>
+          {summary && <p className="library-total">共 {summary.total.toLocaleString()} 张照片</p>}
+        </div>
       </div>
 
       {loading && (
@@ -138,45 +209,55 @@ export function TimelinePage({ active }: { active: boolean }) {
 
       {!loading && !error && summary && !isEmpty && (
         <>
-          <section className="tl2-river-shell" aria-label="时间长河">
-            <div className="tl2-river-meta">
-              <div className="tl2-river-stats">
-                <span><strong>{summary.total.toLocaleString()}</strong>张照片</span>
-                <span><strong>{days.length.toLocaleString()}</strong>个拍摄日</span>
-                <span><strong>{places.length.toLocaleString()}</strong>个地点</span>
-                <span><strong>{spanLabel(days)}</strong>时间跨度</span>
+          {tab === 'river' && (
+            <section className="tl2-river-shell" aria-label="时间长河">
+              <div className="tl2-river-meta">
+                <div className="tl2-river-stats">
+                  <span><strong>{summary.total.toLocaleString()}</strong>张照片</span>
+                  <span><strong>{days.length.toLocaleString()}</strong>个拍摄日</span>
+                  <span><strong>{places.length.toLocaleString()}</strong>个地点</span>
+                  <span><strong>{spanLabel(days)}</strong>时间跨度</span>
+                </div>
+                <div className="tl2-river-places">
+                  <span>地点足迹</span>
+                  {topPlaces.map((place) => (
+                    <span key={place.place_id} className="tl2-river-place" title={place.name + ' · ' + place.photoCount.toLocaleString() + ' 张'}>
+                      <i style={{ backgroundColor: placeColor(place.place_id) }} aria-hidden="true" />
+                      {place.name}
+                      <b>{place.photoCount}</b>
+                    </span>
+                  ))}
+                  {topPlaces.length === 0 && <span>给照片指定地点后会显示在这里</span>}
+                </div>
+                <div className="tl2-river-controls" aria-label="时间线缩放">
+                  <button type="button" onClick={zoomOut} disabled={zoom === 0} aria-label="缩小时间线">−</button>
+                  <span className="tl2-river-zoom-label">{pulseZoomLabel(zoom)}</span>
+                  <button type="button" onClick={zoomIn} disabled={zoom >= MAX_PULSE_ZOOM} aria-label="放大时间线">＋</button>
+                  <button type="button" onClick={() => setZoom(0)} disabled={zoom === 0}>全部</button>
+                  <label className="tl2-river-ratio">横向比例
+                    <input type="range" min={0} max={MAX_PULSE_ZOOM} step={1} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} aria-label="横向比例" />
+                  </label>
+                </div>
               </div>
-              <div className="tl2-river-places">
-                <span>地点足迹</span>
-                {topPlaces.map((place) => (
-                  <span key={place.place_id} className="tl2-river-place" title={place.name + ' · ' + place.photoCount.toLocaleString() + ' 张'}>
-                    <i style={{ backgroundColor: placeColor(place.place_id) }} aria-hidden="true" />
-                    {place.name}
-                    <b>{place.photoCount}</b>
-                  </span>
-                ))}
-                {topPlaces.length === 0 && <span>给照片指定地点后会显示在这里</span>}
-              </div>
-              <div className="tl2-river-controls" aria-label="时间线缩放">
-                <button type="button" onClick={zoomOut} disabled={zoom === 0} aria-label="缩小时间线">−</button>
-                <span className="tl2-river-zoom-label">{pulseZoomLabel(zoom)}</span>
-                <button type="button" onClick={zoomIn} disabled={zoom >= MAX_PULSE_ZOOM} aria-label="放大时间线">＋</button>
-                <button type="button" onClick={() => setZoom(0)} disabled={zoom === 0}>全部</button>
-                <label className="tl2-river-ratio">横向比例
-                  <input type="range" min={0} max={MAX_PULSE_ZOOM} step={1} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} aria-label="横向比例" />
-                </label>
-              </div>
-            </div>
 
-            <TimelineRiver
-              days={days}
-              zoom={zoom}
-              onOpenDay={setOpenDay}
-              onZoomDelta={(delta) => setZoom((value) => Math.max(0, Math.min(MAX_PULSE_ZOOM, value + delta)))}
-            />
-          </section>
+              <TimelineRiver
+                days={days}
+                zoom={zoom}
+                onOpenDay={setOpenDay}
+                onZoomDelta={(delta) => setZoom((value) => Math.max(0, Math.min(MAX_PULSE_ZOOM, value + delta)))}
+              />
+            </section>
+          )}
 
-          {summary.unknown.photo_count > 0 && (
+          {tab === 'calendar' && (
+            <CalendarMonthView summary={summary} onOpenDay={setOpenDay} />
+          )}
+
+          {tab === 'memories' && (
+            <MemoriesRetrospectView onOpenDay={setOpenDay} />
+          )}
+
+          {summary.unknown.photo_count > 0 && tab !== 'memories' && (
             <section className="tl2-unknown" data-timeline-unknown="true" aria-labelledby="tl2-unknown-title">
               <div className="tl2-unknown-copy">
                 <h2 id="tl2-unknown-title">日期未知</h2>

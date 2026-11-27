@@ -48,3 +48,18 @@ class AlbumPhoto(Base):
         ForeignKey("logical_photos.id"), nullable=False
     )
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=utc_now)
+
+
+class SmartAlbum(Base):
+    """Rule-based dynamic album evaluated live against Logical Photos."""
+
+    __tablename__ = "smart_albums"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    rules_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), default=utc_now, onupdate=utc_now
+    )

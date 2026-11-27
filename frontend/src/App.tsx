@@ -4,7 +4,7 @@ import { AlbumsPage } from './pages/AlbumsPage'
 import { FavoritesPage } from './pages/FavoritesPage'
 import { LibraryPage } from './pages/LibraryPage'
 import { MapPage } from './pages/MapPageClean'
-import { PageBackground } from './components/PageBackground'
+import { PageBackground, PageBackgroundControl } from './components/PageBackground'
 import { PlacesPage } from './pages/PlacesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { TagsPage } from './pages/TagsPage'
@@ -147,7 +147,11 @@ export default function App() {
       )
     }
     window.addEventListener('hashchange', handleHashChange)
-    return () => window.removeEventListener('hashchange', handleHashChange)
+    window.addEventListener('popstate', handleHashChange)
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange)
+      window.removeEventListener('popstate', handleHashChange)
+    }
   }, [])
 
   useEffect(() => {
@@ -199,6 +203,7 @@ export default function App() {
           <span className="header-breadcrumb">{activeLabel}</span>
         </div>
         <div className="header-end">
+          <PageBackgroundControl />
           <div className="header-tools theme-tools" role="group" aria-label="主题">
             <button
               type="button"

@@ -46,6 +46,32 @@ class TimelineSummaryResponse(BaseModel):
     total: int
 
 
+class TimelineMemoryYearGroup(BaseModel):
+    year: int
+    years_ago: int
+    date: str
+    photo_count: int
+    covers: list[TimelineCover]
+    locations: list[TimelineDayLocation] = Field(default_factory=list)
+
+
+class TimelineMemoryHighlightDay(BaseModel):
+    date: str
+    year: int
+    day_offset: int
+    photo_count: int
+    covers: list[TimelineCover]
+    locations: list[TimelineDayLocation] = Field(default_factory=list)
+
+
+class TimelineMemoriesResponse(BaseModel):
+    month: int
+    day: int
+    mode: str  # "exact" | "seasonal" | "highlights" | "empty"
+    exact_groups: list[TimelineMemoryYearGroup] = Field(default_factory=list)
+    nearby_days: list[TimelineMemoryHighlightDay] = Field(default_factory=list)
+
+
 class MapRegionCover(BaseModel):
     place_id: int
     thumbnail_url: str
@@ -145,6 +171,7 @@ class SettingsCounts(BaseModel):
     logical_photo_locations: int
     logical_photo_location_clears: int
     albums: int
+    smart_albums: int = 0
     trips: int
 
 

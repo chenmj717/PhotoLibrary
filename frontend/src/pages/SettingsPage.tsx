@@ -82,14 +82,16 @@ export function SettingsPage({ active }: { active: boolean }) {
     setLoading(true)
     setError(null)
     try {
-      const [info, library, backupList] = await Promise.all([
+      const [info, library, backupList, missingSummary] = await Promise.all([
         getSettings(),
         getLibrarySettings(),
         getBackups(8).catch(() => ({ items: [] as BackupItem[] })),
+        getMissingSummary().catch(() => null),
       ])
       setSettings(info)
       setLibrarySettings(library)
       setBackups(backupList.items)
+      if (missingSummary) setMissing(missingSummary)
       setRootInput(library.library_root ?? '')
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : '未知接口错误')
@@ -464,6 +466,7 @@ export function SettingsPage({ active }: { active: boolean }) {
               <div><dt>地点分配</dt><dd>{settings.counts.logical_photo_locations.toLocaleString()}</dd></div>
               <div><dt>已清除的地点</dt><dd>{settings.counts.logical_photo_location_clears.toLocaleString()}</dd></div>
               <div><dt>相册</dt><dd>{settings.counts.albums.toLocaleString()}</dd></div>
+              <div><dt>智能相册</dt><dd>{(settings.counts.smart_albums ?? 0).toLocaleString()}</dd></div>
               <div><dt>旅行</dt><dd>{settings.counts.trips.toLocaleString()}</dd></div>
             </dl>
           </section>

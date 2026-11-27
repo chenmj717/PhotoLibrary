@@ -34,3 +34,29 @@ export interface TimelineSummary {
   unknown: { photo_count: number; covers: TimelineCover[] }
   total: number
 }
+
+export interface TimelineMemoryYearGroup {
+  year: number
+  years_ago: number
+  date: string
+  photo_count: number
+  covers: TimelineCover[]
+  locations: TimelineDayLocation[]
+}
+
+export interface TimelineMemoryHighlightDay {
+  date: string
+  year: number
+  day_offset: number
+  photo_count: number
+  covers: TimelineCover[]
+  locations: TimelineDayLocation[]
+}
+
+export interface TimelineMemoriesResponse {
+  month: number
+  day: number
+  mode: 'exact' | 'seasonal' | 'highlights' | 'empty'
+  exact_groups: TimelineMemoryYearGroup[]
+  nearby_days: TimelineMemoryHighlightDay[]
+}

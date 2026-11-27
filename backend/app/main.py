@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.albums import router as albums_router
+from app.api.albums import router as albums_router, smart_router as smart_albums_router
 from app.api.auto_tagging import router as auto_tagging_router
 from app.api.library import router as library_router
 from app.api.locations import (
@@ -55,6 +55,7 @@ def create_app(*, frontend_dist: Optional[Path] = None) -> FastAPI:
     application.include_router(places_router)
     application.include_router(memories_router)
     application.include_router(albums_router)
+    application.include_router(smart_albums_router)
     application.include_router(trips_router)
     application.include_router(map_router)
     application.include_router(timeline_router)

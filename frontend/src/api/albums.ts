@@ -1,5 +1,11 @@
 import { apiFetch } from './client'
-import type { AlbumItem, AlbumPage } from '../types/album'
+import type {
+  AlbumItem,
+  AlbumPage,
+  SmartAlbumItem,
+  SmartAlbumPreview,
+  SmartAlbumRules,
+} from '../types/album'
 import type { LogicalPhotoPage } from '../types/logicalPhoto'
 
 function querySuffix(query: URLSearchParams): string {
@@ -57,4 +63,54 @@ export function getAlbumPhotos(
   if (params.page !== undefined) query.set('page', String(params.page))
   if (params.pageSize !== undefined) query.set('page_size', String(params.pageSize))
   return apiFetch<LogicalPhotoPage>(`/api/albums/${albumId}/logical-photos${querySuffix(query)}`)
+}
+
+export function getSmartAlbums(): Promise<{ items: SmartAlbumItem[] }> {
+  return apiFetch<{ items: SmartAlbumItem[] }>('/api/smart-albums')
+}
+
+export function previewSmartAlbum(rules: SmartAlbumRules): Promise<SmartAlbumPreview> {
+  return apiFetch<SmartAlbumPreview>('/api/smart-albums/preview', {
+    method: 'POST',
+    body: JSON.stringify(rules),
+  })
+}
+
+export function createSmartAlbum(payload: {
+  name: string
+  description?: string | null
+  rules: SmartAlbumRules
+}): Promise<SmartAlbumItem> {
+  return apiFetch<SmartAlbumItem>('/api/smart-albums', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function getSmartAlbum(smartAlbumId: number): Promise<SmartAlbumItem> {
+  return apiFetch<SmartAlbumItem>(`/api/smart-albums/${smartAlbumId}`)
+}
+
+export function updateSmartAlbum(
+  smartAlbumId: number,
+  payload: { name?: string; description?: string | null; rules?: SmartAlbumRules },
+): Promise<SmartAlbumItem> {
+  return apiFetch<SmartAlbumItem>(`/api/smart-albums/${smartAlbumId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteSmartAlbum(smartAlbumId: number): Promise<{ deleted: boolean; id: number }> {
+  return apiFetch(`/api/smart-albums/${smartAlbumId}`, { method: 'DELETE' })
+}
+
+export function getSmartAlbumPhotos(
+  smartAlbumId: number,
+  params: { page?: number; pageSize?: number } = {},
+): Promise<LogicalPhotoPage> {
+  const query = new URLSearchParams()
+  if (params.page !== undefined) query.set('page', String(params.page))
+  if (params.pageSize !== undefined) query.set('page_size', String(params.pageSize))
+  return apiFetch<LogicalPhotoPage>(`/api/smart-albums/${smartAlbumId}/logical-photos${querySuffix(query)}`)
 }

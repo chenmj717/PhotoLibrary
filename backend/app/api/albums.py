@@ -1,5 +1,6 @@
 """Album API: free-form collections of Logical Photos with an optional cover."""
 
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -7,12 +8,15 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.logical_photos import (
+    build_logical_photo_item,
     build_logical_photo_page,
+    count_logical_photos,
     first_logical_photo_id,
     logical_photo_list_item,
+    logical_photo_rows,
 )
 from app.core.database import get_db
-from app.models.album import Album, AlbumPhoto
+from app.models.album import Album, AlbumPhoto, SmartAlbum
 from app.schemas.album import (
     AlbumCreateRequest,
     AlbumDeleteResponse,
@@ -22,6 +26,12 @@ from app.schemas.album import (
     AlbumPhotosAddRequest,
     AlbumPhotosAddResponse,
     AlbumUpdateRequest,
+    SmartAlbumCreateRequest,
+    SmartAlbumItem,
+    SmartAlbumListResponse,
+    SmartAlbumPreviewResponse,
+    SmartAlbumRules,
+    SmartAlbumUpdateRequest,
 )
 from app.schemas.logical_photo import LogicalPhotoPage
 from app.services.location_assignments import (
@@ -251,4 +261,175 @@ def list_album_logical_photos(
         page=page,
         page_size=page_size,
         id_subquery=_member_ids(album.id),
+    )
+
+
+smart_router = APIRouter(prefix="/api/smart-albums", tags=["smart-albums"])
+
+
+def _rules_to_filter_kwargs(rules: SmartAlbumRules) -> dict:
+    has_assignment: Optional[bool] = None
+    if rules.location == "located":
+        has_assignment = True
+    elif rules.location == "missing":
+        has_assignment = False
+    return {
+        "place_id": rules.place_id,
+        "representative_favorite": rules.favorite,
+        "has_assignment": has_assignment,
+        "search": rules.q,
+        "year": rules.year,
+        "month": rules.month,
+        "tag_id": rules.tag_id,
+        "min_rating": rules.min_rating,
+        "country": rules.country,
+        "region": rules.region,
+        "city": rules.city,
+        "camera_model": rules.camera_model,
+        "media_kind": rules.media_kind,
+        "date_from": rules.date_from,
+        "date_to": rules.date_to,
+    }
+
+
+def _validate_smart_rules(rules: SmartAlbumRules) -> None:
+    if not rules.has_any_rule():
+        raise HTTPException(status_code=422, detail="智能相册至少需要设置一个筛选条件")
+    if (
+        rules.date_from is not None
+        and rules.date_to is not None
+        and rules.date_from > rules.date_to
+    ):
+        raise HTTPException(status_code=422, detail="开始日期不能晚于结束日期")
+
+
+def _parse_rules_json(raw: str) -> SmartAlbumRules:
+    try:
+        data = json.loads(raw or "{}")
+        return SmartAlbumRules.model_validate(data if isinstance(data, dict) else {})
+    except Exception:
+        return SmartAlbumRules()
+
+
+def _get_smart_album(db: Session, smart_album_id: int) -> SmartAlbum:
+    smart = db.get(SmartAlbum, smart_album_id)
+    if smart is None:
+        raise HTTPException(status_code=404, detail="智能相册不存在")
+    return smart
+
+
+def _smart_album_item(db: Session, smart: SmartAlbum) -> SmartAlbumItem:
+    rules = _parse_rules_json(smart.rules_json)
+    kwargs = _rules_to_filter_kwargs(rules)
+    count = count_logical_photos(db, **kwargs)
+    cover = None
+    if count > 0:
+        rows = logical_photo_rows(db, page=1, page_size=1, **kwargs)
+        if rows:
+            cover = build_logical_photo_item(*rows[0])
+    return SmartAlbumItem(
+        id=smart.id,
+        name=smart.name,
+        description=smart.description,
+        rules=rules,
+        photo_count=count,
+        cover=cover,
+        created_at=smart.created_at,
+        updated_at=smart.updated_at,
+    )
+
+
+@smart_router.get("", response_model=SmartAlbumListResponse)
+def list_smart_albums(db: Session = Depends(get_db)) -> SmartAlbumListResponse:
+    rows = db.scalars(
+        select(SmartAlbum).order_by(SmartAlbum.created_at.desc(), SmartAlbum.id.desc())
+    ).all()
+    return SmartAlbumListResponse(items=[_smart_album_item(db, item) for item in rows])
+
+
+@smart_router.post("/preview", response_model=SmartAlbumPreviewResponse)
+def preview_smart_album(
+    rules: SmartAlbumRules, db: Session = Depends(get_db)
+) -> SmartAlbumPreviewResponse:
+    _validate_smart_rules(rules)
+    kwargs = _rules_to_filter_kwargs(rules)
+    count = count_logical_photos(db, **kwargs)
+    sample = [
+        build_logical_photo_item(*row)
+        for row in logical_photo_rows(db, page=1, page_size=6, **kwargs)
+    ]
+    return SmartAlbumPreviewResponse(photo_count=count, sample=sample)
+
+
+@smart_router.post("", response_model=SmartAlbumItem)
+def create_smart_album(
+    payload: SmartAlbumCreateRequest, db: Session = Depends(get_db)
+) -> SmartAlbumItem:
+    _validate_smart_rules(payload.rules)
+    smart = SmartAlbum(
+        name=payload.name,
+        description=payload.description,
+        rules_json=json.dumps(
+            payload.rules.model_dump(exclude_none=True), ensure_ascii=False
+        ),
+    )
+    db.add(smart)
+    db.commit()
+    db.refresh(smart)
+    return _smart_album_item(db, smart)
+
+
+@smart_router.get("/{smart_album_id}", response_model=SmartAlbumItem)
+def get_smart_album(
+    smart_album_id: int, db: Session = Depends(get_db)
+) -> SmartAlbumItem:
+    return _smart_album_item(db, _get_smart_album(db, smart_album_id))
+
+
+@smart_router.patch("/{smart_album_id}", response_model=SmartAlbumItem)
+def update_smart_album(
+    smart_album_id: int,
+    payload: SmartAlbumUpdateRequest,
+    db: Session = Depends(get_db),
+) -> SmartAlbumItem:
+    smart = _get_smart_album(db, smart_album_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if "rules" in changes and payload.rules is not None:
+        _validate_smart_rules(payload.rules)
+        smart.rules_json = json.dumps(
+            payload.rules.model_dump(exclude_none=True), ensure_ascii=False
+        )
+    if "name" in changes:
+        smart.name = changes["name"]
+    if "description" in changes:
+        smart.description = changes["description"]
+    db.commit()
+    db.refresh(smart)
+    return _smart_album_item(db, smart)
+
+
+@smart_router.delete("/{smart_album_id}", response_model=AlbumDeleteResponse)
+def delete_smart_album(
+    smart_album_id: int, db: Session = Depends(get_db)
+) -> AlbumDeleteResponse:
+    smart = _get_smart_album(db, smart_album_id)
+    db.delete(smart)
+    db.commit()
+    return AlbumDeleteResponse(deleted=True, id=smart_album_id)
+
+
+@smart_router.get("/{smart_album_id}/logical-photos", response_model=LogicalPhotoPage)
+def list_smart_album_logical_photos(
+    smart_album_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> LogicalPhotoPage:
+    smart = _get_smart_album(db, smart_album_id)
+    rules = _parse_rules_json(smart.rules_json)
+    return build_logical_photo_page(
+        db,
+        page=page,
+        page_size=page_size,
+        **_rules_to_filter_kwargs(rules),
     )

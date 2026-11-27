@@ -677,25 +677,10 @@ input[type='search'], input[type='date'], input[type='checkbox'] { accent-color:
 /* Full-page background */
 html, body, #root { background: transparent !important; }
 .app-shell { position: relative; z-index: 1; background: transparent !important; }
-.page-background { position: fixed; inset: 0; z-index: 0; background-size: cover; background-position: center; background-repeat: no-repeat; pointer-events: none; }
+.page-background { position: fixed; inset: 0; z-index: -2; background-size: cover; background-position: center; background-repeat: no-repeat; pointer-events: none; }
 .library-pager { display:flex; align-items:center; justify-content:center; gap:14px; margin:22px 0 8px; }
 .library-pager span { color:#6f7f70; font-size:12px; }
 
-/* --- 2K layout (final) --- */
-@media (min-width: 1900px) {
-  .library-layout { max-width: 2300px !important; grid-template-columns: 250px minmax(0, 1fr) !important; gap: 30px !important; padding-left: 26px !important; padding-right: 26px !important; }
-  .photo-layout-masonry .photo-grid { column-count: 5 !important; column-width: auto !important; column-gap: 24px !important; }
-  .photo-layout-masonry .photo-card { margin-bottom: 24px !important; }
-  .photo-layout-grid .photo-grid { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
-  .main-content { padding-left: 34px !important; padding-right: 34px !important; }
-  .layout-toggle-button { min-width: 38px !important; height: 38px !important; padding: 0 12px !important; font-size: 12.5px !important; }
-  .library-filter { min-height: 36px !important; padding: 7px 18px !important; font-size: 13.5px !important; }
-  .time-chip, .month-nav-chip { min-height: 34px !important; padding: 7px 15px !important; font-size: 13px !important; }
-  .button-primary, .button-secondary { min-height: 42px !important; padding: 10px 18px !important; font-size: 13.5px !important; }
-}
+/* Responsive tiers (1080p / 2K) are managed in responsive-v4.css */
 
-@media (min-width: 1900px) {
-  .main-content { padding-bottom: 0 !important; }
-  .library-layout { padding-bottom: 0 !important; }
-  .library-pager { margin-top: 12px !important; margin-bottom: 0 !important; }
-}
+

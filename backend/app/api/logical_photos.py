@@ -45,7 +45,13 @@ from app.services.location_assignments import (
     MissingLogicalPhotosError,
     _validate_batch_logical_photo_ids,
 )
-from app.services.media_types import MediaType, classify_media
+from app.services.media_types import (
+    MediaType,
+    RAW_IMAGE_EXTENSIONS,
+    STANDARD_IMAGE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
+    classify_media,
+)
 
 
 router = APIRouter(prefix="/api/logical-photos", tags=["logical-photos"])
@@ -171,6 +177,106 @@ def _capture_time_clauses(
     return clauses
 
 
+def _advanced_filter_clauses(
+    *,
+    min_rating: Optional[int] = None,
+    country: Optional[str] = None,
+    region: Optional[str] = None,
+    city: Optional[str] = None,
+    camera_model: Optional[str] = None,
+    media_kind: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> list:
+    clauses = []
+    if min_rating is not None:
+        clauses.append(Photo.rating >= int(min_rating))
+    if date_from is not None:
+        clauses.append(
+            and_(
+                Photo.capture_time.is_not(None),
+                func.substr(Photo.capture_time, 1, 10) >= date_from,
+            )
+        )
+    if date_to is not None:
+        clauses.append(
+            and_(
+                Photo.capture_time.is_not(None),
+                func.substr(Photo.capture_time, 1, 10) <= date_to,
+            )
+        )
+    if camera_model is not None and camera_model.strip():
+        cam_pattern = f"%{_escape_like(camera_model.strip().casefold())}%"
+        clauses.append(
+            func.lower(Photo.camera_model).like(cam_pattern, escape="\\")
+        )
+    if country is not None and country.strip():
+        target_country = country.strip().casefold()
+        clauses.append(
+            select(1)
+            .select_from(LogicalPhotoLocation)
+            .join(Place, Place.id == LogicalPhotoLocation.place_id)
+            .where(
+                LogicalPhotoLocation.logical_photo_id == LogicalPhoto.id,
+                func.lower(Place.country) == target_country,
+            )
+            .exists()
+        )
+    if region is not None and region.strip():
+        target_region = region.strip().casefold()
+        clauses.append(
+            select(1)
+            .select_from(LogicalPhotoLocation)
+            .join(Place, Place.id == LogicalPhotoLocation.place_id)
+            .where(
+                LogicalPhotoLocation.logical_photo_id == LogicalPhoto.id,
+                func.lower(Place.region) == target_region,
+            )
+            .exists()
+        )
+    if city is not None and city.strip():
+        target_city = city.strip().casefold()
+        clauses.append(
+            select(1)
+            .select_from(LogicalPhotoLocation)
+            .join(Place, Place.id == LogicalPhotoLocation.place_id)
+            .where(
+                LogicalPhotoLocation.logical_photo_id == LogicalPhoto.id,
+                func.lower(Place.city) == target_city,
+            )
+            .exists()
+        )
+    if media_kind == "live":
+        clauses.append(LogicalPhoto.grouping_method == "live_photo_exact")
+    elif media_kind == "raw":
+        member_photo = aliased(Photo)
+        clauses.append(
+            select(1)
+            .select_from(LogicalPhotoMember)
+            .join(member_photo, member_photo.id == LogicalPhotoMember.photo_id)
+            .where(
+                LogicalPhotoMember.logical_photo_id == LogicalPhoto.id,
+                func.lower(member_photo.extension).in_(list(RAW_IMAGE_EXTENSIONS)),
+            )
+            .exists()
+        )
+    elif media_kind == "video":
+        clauses.append(
+            and_(
+                LogicalPhoto.grouping_method != "live_photo_exact",
+                func.lower(Photo.extension).in_(list(VIDEO_EXTENSIONS)),
+            )
+        )
+    elif media_kind == "image":
+        clauses.append(
+            and_(
+                LogicalPhoto.grouping_method != "live_photo_exact",
+                func.lower(Photo.extension).in_(list(STANDARD_IMAGE_EXTENSIONS)),
+            )
+        )
+    return clauses
+
+
 def count_logical_photos(
     db: Session,
     *,
@@ -183,6 +289,14 @@ def count_logical_photos(
     year: Optional[int] = None,
     month: Optional[int] = None,
     tag_id: Optional[int] = None,
+    min_rating: Optional[int] = None,
+    country: Optional[str] = None,
+    region: Optional[str] = None,
+    city: Optional[str] = None,
+    camera_model: Optional[str] = None,
+    media_kind: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ) -> int:
     """Count Logical Photos for one scope, shared by every list endpoint.
 
@@ -191,7 +305,17 @@ def count_logical_photos(
     favorite flag, so totals always match the filtered rows. capture_date is
     a YYYY-MM-DD prefix match on the stored naive wall clock.
     """
-    if place_id is not None:
+    extra_clauses = _advanced_filter_clauses(
+        min_rating=min_rating,
+        country=country,
+        region=region,
+        city=city,
+        camera_model=camera_model,
+        media_kind=media_kind,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    if place_id is not None and not extra_clauses and search is None and year is None and month is None and tag_id is None and has_assignment is None:
         statement = (
             select(func.count())
             .select_from(LogicalPhotoLocation)
@@ -228,6 +352,11 @@ def count_logical_photos(
         .select_from(LogicalPhoto)
         .outerjoin(Photo, Photo.id == LogicalPhoto.representative_photo_id)
     )
+    if place_id is not None:
+        statement = statement.join(
+            LogicalPhotoLocation,
+            LogicalPhotoLocation.logical_photo_id == LogicalPhoto.id,
+        ).where(LogicalPhotoLocation.place_id == place_id)
     if id_subquery is not None:
         statement = statement.where(LogicalPhoto.id.in_(id_subquery))
     if representative_favorite is not None:
@@ -239,6 +368,8 @@ def count_logical_photos(
     if search is not None:
         statement = statement.where(_search_clause(search))
     for clause in _capture_time_clauses(year=year, month=month):
+        statement = statement.where(clause)
+    for clause in extra_clauses:
         statement = statement.where(clause)
     if has_assignment is not None:
         assignment_ids = select(LogicalPhotoLocation.logical_photo_id)
@@ -272,6 +403,14 @@ def logical_photo_rows(
     year: Optional[int] = None,
     month: Optional[int] = None,
     tag_id: Optional[int] = None,
+    min_rating: Optional[int] = None,
+    country: Optional[str] = None,
+    region: Optional[str] = None,
+    city: Optional[str] = None,
+    camera_model: Optional[str] = None,
+    media_kind: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ) -> list:
     """One page of joined Logical Photo rows in the shared list order.
 
@@ -322,6 +461,17 @@ def logical_photo_rows(
     if search is not None:
         statement = statement.where(_search_clause(search))
     for clause in _capture_time_clauses(year=year, month=month):
+        statement = statement.where(clause)
+    for clause in _advanced_filter_clauses(
+        min_rating=min_rating,
+        country=country,
+        region=region,
+        city=city,
+        camera_model=camera_model,
+        media_kind=media_kind,
+        date_from=date_from,
+        date_to=date_to,
+    ):
         statement = statement.where(clause)
     if has_assignment is not None:
         assignment_ids = select(LogicalPhotoLocation.logical_photo_id)
@@ -384,6 +534,14 @@ def build_logical_photo_page(
     year: Optional[int] = None,
     month: Optional[int] = None,
     tag_id: Optional[int] = None,
+    min_rating: Optional[int] = None,
+    country: Optional[str] = None,
+    region: Optional[str] = None,
+    city: Optional[str] = None,
+    camera_model: Optional[str] = None,
+    media_kind: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ) -> LogicalPhotoPage:
     """Shared paginated page builder for every logical photo list endpoint."""
     total = count_logical_photos(
@@ -397,6 +555,14 @@ def build_logical_photo_page(
         year=year,
         month=month,
         tag_id=tag_id,
+        min_rating=min_rating,
+        country=country,
+        region=region,
+        city=city,
+        camera_model=camera_model,
+        media_kind=media_kind,
+        date_from=date_from,
+        date_to=date_to,
     )
     items = [
         build_logical_photo_item(*row)
@@ -413,6 +579,14 @@ def build_logical_photo_page(
             year=year,
             month=month,
             tag_id=tag_id,
+            min_rating=min_rating,
+            country=country,
+            region=region,
+            city=city,
+            camera_model=camera_model,
+            media_kind=media_kind,
+            date_from=date_from,
+            date_to=date_to,
         )
     ]
     return LogicalPhotoPage(
@@ -459,8 +633,16 @@ def list_logical_photos(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     favorite: Optional[bool] = Query(None),
+    min_rating: Optional[int] = Query(None, ge=1, le=5),
     date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    date_from: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    date_to: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     location: Optional[str] = Query(None, pattern=r"^(missing|located)$"),
+    country: Optional[str] = Query(None, max_length=100),
+    region: Optional[str] = Query(None, max_length=100),
+    city: Optional[str] = Query(None, max_length=100),
+    camera_model: Optional[str] = Query(None, max_length=120),
+    media_kind: Optional[str] = Query(None, pattern=r"^(raw|video|live|image)$"),
     q: Optional[str] = Query(None, max_length=100),
     year: Optional[int] = Query(None, ge=1900, le=2200),
     month: Optional[int] = Query(None, ge=1, le=12),
@@ -472,15 +654,15 @@ def list_logical_photos(
         raise HTTPException(
             status_code=422, detail="按月份筛选需要同时指定年份"
         )
-    capture_date: Optional[str] = None
-    if date is not None:
-        try:
-            datetime.strptime(date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(
-                status_code=422, detail="date 必须为 YYYY-MM-DD 格式"
-            ) from None
-        capture_date = date
+    for label, val in (("date", date), ("date_from", date_from), ("date_to", date_to)):
+        if val is not None:
+            try:
+                datetime.strptime(val, "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(
+                    status_code=422, detail=f"{label} 必须为有效的 YYYY-MM-DD 日期"
+                ) from None
+    capture_date: Optional[str] = date
     has_assignment: Optional[bool] = None
     if location == "missing":
         has_assignment = False
@@ -497,6 +679,14 @@ def list_logical_photos(
         year=year,
         month=month,
         tag_id=tag_id,
+        min_rating=min_rating,
+        country=country,
+        region=region,
+        city=city,
+        camera_model=camera_model,
+        media_kind=media_kind,
+        date_from=date_from,
+        date_to=date_to,
     )
 
 

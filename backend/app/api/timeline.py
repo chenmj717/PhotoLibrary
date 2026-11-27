@@ -5,7 +5,10 @@ no timezone conversion or local-time shift is ever applied. The representative
 Photo of each Logical Photo decides its bucket.
 """
 
-from fastapi import APIRouter, Depends
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -17,6 +20,9 @@ from app.schemas.system import (
     TimelineCover,
     TimelineDay,
     TimelineDayLocation,
+    TimelineMemoriesResponse,
+    TimelineMemoryHighlightDay,
+    TimelineMemoryYearGroup,
     TimelineMonth,
     TimelineSummaryResponse,
     TimelineUnknown,
@@ -162,4 +168,134 @@ def get_timeline_summary(db: Session = Depends(get_db)) -> TimelineSummaryRespon
         years=ordered_years,
         unknown=TimelineUnknown(photo_count=unknown_count, covers=[]),
         total=total,
+    )
+
+
+def _day_of_year(month: int, day: int) -> int:
+    # Use leap year 2024 so Feb 29 is always valid (1..366).
+    return datetime(2024, month, day).timetuple().tm_yday
+
+
+def _circular_day_distance(month_a: int, day_a: int, month_b: int, day_b: int) -> int:
+    diff = abs(_day_of_year(month_a, day_a) - _day_of_year(month_b, day_b))
+    return min(diff, 366 - diff)
+
+
+@router.get("/memories", response_model=TimelineMemoriesResponse)
+def get_timeline_memories(
+    month: Optional[int] = Query(None, ge=1, le=12),
+    day: Optional[int] = Query(None, ge=1, le=31),
+    window_days: int = Query(15, ge=1, le=60),
+    db: Session = Depends(get_db),
+) -> TimelineMemoriesResponse:
+    """Return On-This-Day memories across years, falling back to seasonal/highlight days."""
+    now = datetime.now()
+    target_month = now.month if month is None else int(month)
+    target_day = now.day if day is None else int(day)
+    try:
+        _day_of_year(target_month, target_day)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="无效的月/日组合") from None
+
+    summary = get_timeline_summary(db)
+    all_days = []
+    for year_entry in summary.years:
+        year_num = int(year_entry.key)
+        for month_entry in year_entry.months:
+            for day_entry in month_entry.days:
+                parts = day_entry.key.split("-")
+                m_num, d_num = int(parts[1]), int(parts[2])
+                all_days.append((year_num, m_num, d_num, day_entry))
+
+    if not all_days:
+        return TimelineMemoriesResponse(
+            month=target_month, day=target_day, mode="empty"
+        )
+
+    current_year = now.year
+    exact_groups = []
+    for year_num, m_num, d_num, day_entry in all_days:
+        if m_num == target_month and d_num == target_day:
+            exact_groups.append(
+                TimelineMemoryYearGroup(
+                    year=year_num,
+                    years_ago=max(0, current_year - year_num),
+                    date=day_entry.key,
+                    photo_count=day_entry.photo_count,
+                    covers=day_entry.covers,
+                    locations=day_entry.locations,
+                )
+            )
+    exact_groups.sort(key=lambda item: item.year, reverse=True)
+
+    seasonal_candidates = []
+    for year_num, m_num, d_num, day_entry in all_days:
+        if m_num == target_month and d_num == target_day:
+            continue
+        offset = _circular_day_distance(target_month, target_day, m_num, d_num)
+        if offset <= window_days:
+            seasonal_candidates.append((offset, -day_entry.photo_count, day_entry.key, year_num, day_entry))
+    seasonal_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+
+    if exact_groups:
+        nearby = [
+            TimelineMemoryHighlightDay(
+                date=entry.key,
+                year=year_num,
+                day_offset=offset,
+                photo_count=entry.photo_count,
+                covers=entry.covers,
+                locations=entry.locations,
+            )
+            for offset, _neg_cnt, _key, year_num, entry in seasonal_candidates[:4]
+        ]
+        return TimelineMemoriesResponse(
+            month=target_month,
+            day=target_day,
+            mode="exact",
+            exact_groups=exact_groups,
+            nearby_days=nearby,
+        )
+
+    if seasonal_candidates:
+        nearby = [
+            TimelineMemoryHighlightDay(
+                date=entry.key,
+                year=year_num,
+                day_offset=offset,
+                photo_count=entry.photo_count,
+                covers=entry.covers,
+                locations=entry.locations,
+            )
+            for offset, _neg_cnt, _key, year_num, entry in seasonal_candidates[:6]
+        ]
+        return TimelineMemoriesResponse(
+            month=target_month,
+            day=target_day,
+            mode="seasonal",
+            exact_groups=[],
+            nearby_days=nearby,
+        )
+
+    highlights = sorted(
+        all_days,
+        key=lambda item: (-item[3].photo_count, item[3].key),
+    )[:6]
+    nearby = [
+        TimelineMemoryHighlightDay(
+            date=entry.key,
+            year=year_num,
+            day_offset=_circular_day_distance(target_month, target_day, m_num, d_num),
+            photo_count=entry.photo_count,
+            covers=entry.covers,
+            locations=entry.locations,
+        )
+        for year_num, m_num, d_num, entry in highlights
+    ]
+    return TimelineMemoriesResponse(
+        month=target_month,
+        day=target_day,
+        mode="highlights",
+        exact_groups=[],
+        nearby_days=nearby,
     )

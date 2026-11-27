@@ -20,6 +20,7 @@ from app.models import (
     LogicalPhotoMember,
     Photo,
     Place,
+    SmartAlbum,
     Trip,
 )
 from app.services.geocoding import GeocodingConfig, load_geocoding_config
@@ -47,6 +48,7 @@ COUNTS_KEYS = {
     "logical_photo_locations",
     "logical_photo_location_clears",
     "albums",
+    "smart_albums",
     "trips",
 }
 REGION_KEYS = {
@@ -490,6 +492,7 @@ class MapSettingsApiTest(unittest.TestCase):
                 LogicalPhotoLocationClear(logical_photo_id=cleared_logical.id)
             )
             session.add(Album(name="Album"))
+            session.add(SmartAlbum(name="Smart", rules_json='{"favorite": true}'))
             session.add(Trip(name="Trip"))
             session.commit()
 
@@ -505,6 +508,7 @@ class MapSettingsApiTest(unittest.TestCase):
                 "logical_photo_locations": 1,
                 "logical_photo_location_clears": 1,
                 "albums": 1,
+                "smart_albums": 1,
                 "trips": 1,
             },
         )

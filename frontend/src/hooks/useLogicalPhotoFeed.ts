@@ -8,6 +8,8 @@ export interface LogicalPhotoFeedOptions {
   page?: number
   pageSize?: number
   favorite?: boolean
+  min_rating?: number
+  media_kind?: 'raw' | 'video' | 'live' | 'image'
   location?: 'missing' | 'located'
   q?: string
   year?: number
@@ -42,7 +44,18 @@ function errorMessage(error: unknown): string {
  * responses instead of showing outdated results.
  */
 export function useLogicalPhotoFeed(options: LogicalPhotoFeedOptions = {}): LogicalPhotoFeed {
-  const { page: requestedPage = 1, pageSize: requestedPageSize = LOGICAL_PHOTO_PAGE_SIZE, favorite, location, q, year, month, tag_id } = options
+  const {
+    page: requestedPage = 1,
+    pageSize: requestedPageSize = LOGICAL_PHOTO_PAGE_SIZE,
+    favorite,
+    min_rating,
+    media_kind,
+    location,
+    q,
+    year,
+    month,
+    tag_id,
+  } = options
   const [items, setItems] = useState<LogicalPhotoListItem[]>([])
   const [currentPage, setCurrentPage] = useState(0)
   const [totalPages, setTotalPages] = useState(0)
@@ -66,6 +79,8 @@ export function useLogicalPhotoFeed(options: LogicalPhotoFeedOptions = {}): Logi
         page: requestedPage,
         pageSize: requestedPageSize,
         favorite,
+        min_rating,
+        media_kind,
         location,
         q,
         year,
@@ -87,7 +102,7 @@ export function useLogicalPhotoFeed(options: LogicalPhotoFeedOptions = {}): Logi
         setLoading(false)
       }
     }
-  }, [requestedPage, requestedPageSize, favorite, location, q, year, month, tag_id])
+  }, [requestedPage, requestedPageSize, favorite, min_rating, media_kind, location, q, year, month, tag_id])
 
   useEffect(() => {
     void reload()
@@ -103,8 +118,10 @@ export function useLogicalPhotoFeed(options: LogicalPhotoFeedOptions = {}): Logi
     try {
       const page = await getLogicalPhotos({
         page: nextPage,
-        pageSize: LOGICAL_PHOTO_PAGE_SIZE,
+        pageSize: requestedPageSize,
         favorite,
+        min_rating,
+        media_kind,
         location,
         q,
         year,

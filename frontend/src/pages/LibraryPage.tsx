@@ -9,6 +9,8 @@ import type { TagItem } from '../api/tags'
 import { FirstRunDialog } from '../components/FirstRunDialog'
 import type { CalendarYear } from '../api/logicalPhotos'
 import { AddToCollectionDialog } from '../components/AddToCollectionDialog'
+import { CompactMemoriesStrip } from '../components/CalendarMemoriesView'
+import { DayPhotosDialog } from '../components/DayPhotosDialog'
 import { ImportPhotosDialog } from '../components/ImportPhotosDialog'
 import { OrganizePhotosDialog } from '../components/OrganizePhotosDialog'
 import { TagAssignDialog } from '../components/TagAssignDialog'
@@ -23,7 +25,20 @@ import type { LogicalPhotoListItem } from '../types/logicalPhoto'
 
 type PhotoLayout = 'masonry' | 'grid' | 'large' | 'theater'
 type LibraryFilter = 'all' | 'favorites' | 'missing' | 'located'
+type MediaKindFilter = 'raw' | 'live' | 'video' | undefined
 type BatchDialog = 'assign' | 'album' | 'trip' | 'tag' | null
+
+const PAGE_SIZE_OPTIONS = [12, 24, 48] as const
+
+function defaultPageSize(): number {
+  try {
+    const saved = Number(window.localStorage.getItem('photolibrary.pageSize'))
+    if (saved === 12 || saved === 24 || saved === 48) return saved
+  } catch {
+    // ignore
+  }
+  return typeof window !== 'undefined' && window.innerWidth >= 1800 ? 24 : 12
+}
 
 const FILTERS: { key: LibraryFilter; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -86,12 +101,24 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
   const [showFirstRun, setShowFirstRun] = useState(false)
   const [calendar, setCalendar] = useState<CalendarYear[]>([])
   const [libraryTotal, setLibraryTotal] = useState<number | null>(null)
-  const pageSize = typeof window !== 'undefined' && window.innerWidth >= 1900 ? 10 : 8
+  const [pageSize, setPageSize] = useState<number>(() => defaultPageSize())
+  const [minRating, setMinRating] = useState<number | undefined>(undefined)
+  const [mediaKind, setMediaKind] = useState<MediaKindFilter>(undefined)
+  const [heroCollapsed, setHeroCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('photolibrary.heroCollapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [openMemoryDay, setOpenMemoryDay] = useState<string | null>(null)
   const [page, setPage] = useState(1)
   const feed = useLogicalPhotoFeed({
     page,
     pageSize,
     favorite: filter === 'favorites' ? true : undefined,
+    min_rating: minRating,
+    media_kind: mediaKind,
     location: filter === 'missing' ? 'missing' : filter === 'located' ? 'located' : undefined,
     q: searchQuery || undefined,
     year: timeYear,
@@ -158,14 +185,17 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
     if (tagId !== undefined) params.set('tag', String(tagId))
     const query = params.toString()
     const target = '#/library' + (query ? '?' + query : '')
-    if (window.location.hash !== target && window.location.hash.indexOf('#/library') === 0) {
+    const currentHash = window.location.hash
+    const onLibraryRoute = currentHash === '' || currentHash === '#' || currentHash === '#/' || currentHash.indexOf('#/library') === 0
+    if (currentHash !== target && onLibraryRoute && (query || currentHash.indexOf('#/library?') === 0)) {
       window.history.pushState(null, '', target)
     }
   }, [filter, searchQuery, timeYear, timeMonth, tagId])
 
   useEffect(() => {
     const syncFromUrl = () => {
-      if (window.location.hash.indexOf('#/library') !== 0) return
+      const currentHash = window.location.hash
+      if (currentHash !== '' && currentHash !== '#' && currentHash !== '#/' && currentHash.indexOf('#/library') !== 0) return
       const next = readLibraryUrlState()
       setFilter(next.filter)
       setSearchInput(next.q)
@@ -175,14 +205,26 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
       setTagId(next.tag)
     }
     window.addEventListener('hashchange', syncFromUrl)
-    return () => window.removeEventListener('hashchange', syncFromUrl)
+    window.addEventListener('popstate', syncFromUrl)
+    return () => {
+      window.removeEventListener('hashchange', syncFromUrl)
+      window.removeEventListener('popstate', syncFromUrl)
+    }
   }, [])
 
   useEffect(() => {
-    if (filter === 'all' && !searchQuery && timeYear === undefined && feed.total !== null) {
+    if (
+      filter === 'all' &&
+      !searchQuery &&
+      timeYear === undefined &&
+      tagId === undefined &&
+      minRating === undefined &&
+      mediaKind === undefined &&
+      feed.total !== null
+    ) {
       setLibraryTotal(feed.total)
     }
-  }, [filter, searchQuery, timeYear, feed.total])
+  }, [filter, searchQuery, timeYear, tagId, minRating, mediaKind, feed.total])
 
   useEffect(() => {
     if (!active) {
@@ -214,15 +256,17 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
     return Array.from(map.values())
   }, [feed.items])
 
+  const filterSignature = `${filter}|${searchQuery}|${timeYear ?? ''}|${timeMonth ?? ''}|${tagId ?? ''}|${minRating ?? ''}|${mediaKind ?? ''}`
+
   useEffect(() => {
     if (groups.length === 0) return
     setExpandedMonths((previous) => {
       const keys = groups.map((group) => group.key)
-      const isNewFilter = initializedFilter.current !== filter
+      const isNewFilter = initializedFilter.current !== filterSignature
       const newKeys = keys.filter((key) => !knownGroupKeys.current.has(key))
       knownGroupKeys.current = new Set(keys)
       if (isNewFilter) {
-        initializedFilter.current = filter
+        initializedFilter.current = filterSignature
         return new Set(keys.slice(0, 2))
       }
       if (newKeys.length > 0 && !keys.some((key) => previous.has(key))) {
@@ -230,9 +274,50 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
       }
       return previous
     })
-  }, [filter, groups])
+  }, [filterSignature, groups])
 
-  useEffect(() => { setPage(1) }, [filter, searchQuery, timeYear, timeMonth, tagId])
+  useEffect(() => { setPage(1) }, [filter, searchQuery, timeYear, timeMonth, tagId, minRating, mediaKind, pageSize])
+
+  const updatePageSize = (next: number) => {
+    setPageSize(next)
+    try {
+      window.localStorage.setItem('photolibrary.pageSize', String(next))
+    } catch {
+      // ignore
+    }
+  }
+
+  const toggleHero = () => {
+    setHeroCollapsed((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('photolibrary.heroCollapsed', next ? '1' : '0')
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
+
+  const hasActiveFilters =
+    filter !== 'all' ||
+    Boolean(searchQuery) ||
+    timeYear !== undefined ||
+    timeMonth !== undefined ||
+    tagId !== undefined ||
+    minRating !== undefined ||
+    mediaKind !== undefined
+
+  const resetAllFilters = () => {
+    setFilter('all')
+    setSearchInput('')
+    setSearchQuery('')
+    setTimeYear(undefined)
+    setTimeMonth(undefined)
+    setTagId(undefined)
+    setMinRating(undefined)
+    setMediaKind(undefined)
+  }
 
   const favoriteFor = (item: LogicalPhotoListItem) =>
     favorites.favoriteFor(item.id, item.representative.favorite)
@@ -330,41 +415,22 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
   const filterLabel = FILTERS.find((entry) => entry.key === filter)?.label ?? '全部'
   const heroTotal = libraryTotal ?? feed.total
   const grouped = photoLayout !== 'theater'
+  const openIndex = openLogicalPhotoId !== null ? feed.items.findIndex((item) => item.id === openLogicalPhotoId) : -1
 
   return (
     <main className="main-content" data-view="library">
-      <section className="library-hero">
-        <div className="hero-collage" aria-hidden="true">
-          {feed.items.slice(0, 6).map((item, index) => {
-            const thumb = item.representative.thumbnail_url
-            if (!thumb) return null
-            let url = ''
-            try {
-              url = resolveApiUrl(thumb)
-            } catch {
-              return null
-            }
-            return <img key={item.id} src={url} alt="" loading="eager" style={{ '--hero-index': index } as CSSProperties} />
-          })}
-        </div>
-        <div className="hero-content">
-          <p className="hero-kicker">PhotoLibrary · 本地优先</p>
-          <h1>照片库</h1>
-          <p className="hero-subtitle">按月浏览、折叠收起、快速筛选；照片再多也不费劲。</p>
-          <div className="hero-stats">
-            {heroTotal !== null && <span className="hero-chip">{heroTotal.toLocaleString()} 张照片</span>}
-            {coverage && (
-              <span className="hero-chip">{coverage.located_logical_photos.toLocaleString()} 张已定位</span>
-            )}
-            {coverage && coverage.without_location > 0 && (
-              <span className="hero-chip hero-chip-warm">{coverage.without_location.toLocaleString()} 张待整理</span>
-            )}
+      {heroCollapsed ? (
+        <section className="library-hero-compact" aria-label="照片库概览栏">
+          <div className="hero-compact-info">
+            <h1>照片库</h1>
+            {heroTotal !== null && <span className="hero-compact-stat">{heroTotal.toLocaleString()} 张照片</span>}
+            {coverage && <span className="hero-compact-stat">{coverage.located_logical_photos.toLocaleString()} 已定位</span>}
           </div>
-          <div className="hero-actions">
+          <div className="hero-compact-actions">
             {!selectionMode ? (
               <button
                 type="button"
-                className="hero-button"
+                className="button-primary"
                 onClick={() => {
                   setSelectionMode(true)
                   setBatchMessage(null)
@@ -374,20 +440,82 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
                 选择照片
               </button>
             ) : (
-              <button type="button" className="hero-button" onClick={exitSelection}>
+              <button type="button" className="button-primary" onClick={exitSelection}>
                 完成选择
               </button>
             )}
-            <button type="button" className="hero-button hero-button-ghost" onClick={() => setShowImport(true)}>
-              导入照片
-            </button>
-            <button type="button" className="hero-button hero-button-ghost" onClick={() => setShowOrganize(true)}>
-              按日期整理
-            </button>
-            <a className="hero-link" href="#/map">在地图上查看 →</a>
+            <button type="button" className="button-secondary" onClick={() => setShowImport(true)}>导入照片</button>
+            <button type="button" className="button-secondary" onClick={() => setShowOrganize(true)}>按日期整理</button>
+            <button type="button" className="hero-collapse-toggle hero-collapse-toggle-light" onClick={toggleHero}>展开横幅 ▾</button>
           </div>
-        </div>
-      </section>
+        </section>
+      ) : (
+        <section className="library-hero">
+          <button
+            type="button"
+            className="hero-collapse-toggle"
+            onClick={toggleHero}
+            title="收起顶部横幅以展示更多照片"
+          >
+            收起横幅 ▴
+          </button>
+          <div className="hero-collage" aria-hidden="true">
+            {feed.items.slice(0, 6).map((item, index) => {
+              const thumb = item.representative.thumbnail_url
+              if (!thumb) return null
+              let url = ''
+              try {
+                url = resolveApiUrl(thumb)
+              } catch {
+                return null
+              }
+              return <img key={item.id} src={url} alt="" loading="eager" style={{ '--hero-index': index } as CSSProperties} />
+            })}
+          </div>
+          <div className="hero-content">
+            <p className="hero-kicker">PhotoLibrary · 本地优先</p>
+            <h1>照片库</h1>
+            <p className="hero-subtitle">按月浏览、折叠收起、快速筛选；照片再多也不费劲。</p>
+            <div className="hero-stats">
+              {heroTotal !== null && <span className="hero-chip">{heroTotal.toLocaleString()} 张照片</span>}
+              {coverage && (
+                <span className="hero-chip">{coverage.located_logical_photos.toLocaleString()} 张已定位</span>
+              )}
+              {coverage && coverage.without_location > 0 && (
+                <span className="hero-chip hero-chip-warm">{coverage.without_location.toLocaleString()} 张待整理</span>
+              )}
+            </div>
+            <div className="hero-actions">
+              {!selectionMode ? (
+                <button
+                  type="button"
+                  className="hero-button"
+                  onClick={() => {
+                    setSelectionMode(true)
+                    setBatchMessage(null)
+                    setBatchError(null)
+                  }}
+                >
+                  选择照片
+                </button>
+              ) : (
+                <button type="button" className="hero-button" onClick={exitSelection}>
+                  完成选择
+                </button>
+              )}
+              <button type="button" className="hero-button hero-button-ghost" onClick={() => setShowImport(true)}>
+                导入照片
+              </button>
+              <button type="button" className="hero-button hero-button-ghost" onClick={() => setShowOrganize(true)}>
+                按日期整理
+              </button>
+              <a className="hero-link" href="#/map">在地图上查看 →</a>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <CompactMemoriesStrip onOpenDay={setOpenMemoryDay} />
 
       {batchMessage && <p className="batch-message" role="status">{batchMessage}</p>}
       {batchError && <p className="inline-error" role="alert">{batchError}</p>}
@@ -421,9 +549,48 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
             </button>
           ))}
         </div>
-        <button type="button" className="semantic-link" onClick={() => { window.location.hash = '#/search' }}>
-          语义搜索
-        </button>
+        <div className="library-quick-pills" role="group" aria-label="快捷规格筛选">
+          <button
+            type="button"
+            className={`time-chip${minRating === 4 ? ' time-chip-active' : ''}`}
+            aria-pressed={minRating === 4}
+            onClick={() => setMinRating(minRating === 4 ? undefined : 4)}
+          >
+            ★ 4+
+          </button>
+          <button
+            type="button"
+            className={`time-chip${mediaKind === 'raw' ? ' time-chip-active' : ''}`}
+            aria-pressed={mediaKind === 'raw'}
+            onClick={() => setMediaKind(mediaKind === 'raw' ? undefined : 'raw')}
+          >
+            RAW
+          </button>
+          <button
+            type="button"
+            className={`time-chip${mediaKind === 'live' ? ' time-chip-active' : ''}`}
+            aria-pressed={mediaKind === 'live'}
+            onClick={() => setMediaKind(mediaKind === 'live' ? undefined : 'live')}
+          >
+            Live
+          </button>
+          <button
+            type="button"
+            className={`time-chip${mediaKind === 'video' ? ' time-chip-active' : ''}`}
+            aria-pressed={mediaKind === 'video'}
+            onClick={() => setMediaKind(mediaKind === 'video' ? undefined : 'video')}
+          >
+            视频
+          </button>
+          <button type="button" className="semantic-link" onClick={() => { window.location.hash = '#/search' }}>
+            语义搜索
+          </button>
+          {hasActiveFilters && (
+            <button type="button" className="filter-reset-btn" onClick={resetAllFilters}>
+              清空筛选 ×
+            </button>
+          )}
+        </div>
         <div className="library-search">
           <svg className="library-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input
@@ -602,9 +769,27 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
 
       {!feed.loading && !feed.error && feed.items.length > 0 && (
         <div className="library-pager" aria-label="照片翻页">
-          <button type="button" className="button-secondary" disabled={page <= 1 || feed.loading} onClick={() => setPage((value) => Math.max(1, value - 1))}>上一页</button>
-          <span>第 {page} / {Math.max(1, feed.totalPages)} 页</span>
-          <button type="button" className="button-secondary" disabled={page >= feed.totalPages || feed.loading} onClick={() => setPage((value) => value + 1)}>下一页</button>
+          <div className="pager-nav">
+            <button type="button" className="button-secondary" disabled={page <= 1 || feed.loading} onClick={() => setPage(1)}>首页</button>
+            <button type="button" className="button-secondary" disabled={page <= 1 || feed.loading} onClick={() => setPage((value) => Math.max(1, value - 1))}>上一页</button>
+            <span className="pager-status">第 <strong>{page}</strong> / {Math.max(1, feed.totalPages)} 页</span>
+            <button type="button" className="button-secondary" disabled={page >= feed.totalPages || feed.loading} onClick={() => setPage((value) => value + 1)}>下一页</button>
+            <button type="button" className="button-secondary" disabled={page >= feed.totalPages || feed.loading} onClick={() => setPage(Math.max(1, feed.totalPages))}>末页</button>
+          </div>
+          <div className="pager-sizes" role="group" aria-label="每页显示张数">
+            <span>每页</span>
+            {PAGE_SIZE_OPTIONS.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                className={`pager-size-btn${pageSize === opt ? ' pager-size-btn-active' : ''}`}
+                aria-pressed={pageSize === opt}
+                onClick={() => updatePageSize(opt)}
+              >
+                {opt} 张
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -669,7 +854,14 @@ export function LibraryPage({ active, photoLayout }: { active: boolean; photoLay
           logicalPhotoId={openLogicalPhotoId}
           onClose={() => setOpenLogicalPhotoId(null)}
           onFavoriteChanged={(logicalPhotoId, favorite) => favorites.setFavoriteValue(logicalPhotoId, favorite)}
+          onPrev={openIndex > 0 ? () => setOpenLogicalPhotoId(feed.items[openIndex - 1].id) : undefined}
+          onNext={openIndex >= 0 && openIndex + 1 < feed.items.length ? () => setOpenLogicalPhotoId(feed.items[openIndex + 1].id) : undefined}
+          positionLabel={openIndex >= 0 ? `${openIndex + 1} / ${feed.items.length}` : undefined}
         />
+      )}
+
+      {openMemoryDay !== null && (
+        <DayPhotosDialog dayKey={openMemoryDay} onClose={() => setOpenMemoryDay(null)} />
       )}
     </main>
   )

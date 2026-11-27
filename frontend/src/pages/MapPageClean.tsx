@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMapRegions } from '../api/map'
 import { getPlaces } from '../api/places'
+import { getPlaceMemories } from '../api/placeMemory'
 import { getLogicalPhotos } from '../api/logicalPhotos'
 import { getLocationCoverage, runLocationRecognition } from '../api/location'
 import { resolveApiUrl } from '../api/client'
+import { useWheelZoom } from '../hooks/useWheelZoom'
 import type { LocationCoverage } from '../types/location'
 import type { LogicalPhotoListItem } from '../types/logicalPhoto'
 import { AssignPlaceDialog } from '../components/AssignPlaceDialog'
@@ -11,6 +13,7 @@ import { PhotoDetailDialog } from '../components/PhotoDetailDialog'
 import { PhotoStack } from '../components/PhotoStack'
 import { MapCalloutOrbit } from '../components/MapCalloutOrbit'
 import type { OrbitItem } from '../components/MapCalloutOrbit'
+import { WorldFootprintStage } from '../components/WorldFootprintMap'
 import { CHINA_PROVINCES } from '../data/chinaProvinces'
 import type { ChinaProvinceShape } from '../data/chinaProvinces'
 import type { MapCover, MapRegion } from '../types/map'
@@ -55,16 +58,35 @@ function logicalThumb(item: LogicalPhotoListItem): string | null {
   if (!path) return null
   try { return resolveApiUrl(path) } catch { return null }
 }
-function mosaicOf(regions: MapRegion[], memories: Record<number, { custom_image_url?: string; cover_logical_photo_id?: number }>): string[] {
+type PlaceMemorySummary = {
+  custom_image_url?: string | null
+  cover_logical_photo_id?: number | null
+  cover_thumbnail_url?: string | null
+}
+
+function applyMemoryCovers(placeId: number, covers: MapCover[], memories: Record<number, PlaceMemorySummary>): MapCover[] {
+  const memory = memories[placeId]
+  if (!memory) return covers
+  if (memory.cover_logical_photo_id && memory.cover_thumbnail_url) {
+    const rest = covers.filter((item) => item.logical_photo_id !== memory.cover_logical_photo_id)
+    return [{ logical_photo_id: memory.cover_logical_photo_id, thumbnail_url: memory.cover_thumbnail_url }, ...rest].slice(0, 3)
+  }
+  return covers
+}
+
+function mosaicOf(regions: MapRegion[], memories: Record<number, PlaceMemorySummary>): string[] {
   const urls: string[] = []
   const seen = new Set<string>()
   for (const region of regions) for (const place of region.places) {
     const memory = memories[place.place_id]
-    const cover = place.covers.find((item) => item.logical_photo_id === memory?.cover_logical_photo_id) ?? place.covers[0]
-    if (cover && !seen.has(cover.thumbnail_url)) {
+    const rawPath =
+      memory?.custom_image_url ||
+      memory?.cover_thumbnail_url ||
+      (place.covers.find((item) => item.logical_photo_id === memory?.cover_logical_photo_id) ?? place.covers[0])?.thumbnail_url
+    if (rawPath && !seen.has(rawPath)) {
       try {
-        const url = resolveApiUrl(cover.thumbnail_url)
-        seen.add(cover.thumbnail_url)
+        const url = resolveApiUrl(rawPath)
+        seen.add(rawPath)
         urls.push(url)
       } catch {}
     }
@@ -87,6 +109,14 @@ function CountryMap({ items, labels, placeMarkers, mosaic, view, balanced, onSel
   onZoom: (delta: number) => void
 }) {
   const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const wheelRef = useWheelZoom<HTMLDivElement>((delta) => onZoom(delta))
+  const setSurfaceNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      surfaceRef.current = node
+      wheelRef(node)
+    },
+    [wheelRef],
+  )
   const dragRef = useRef<DragState | null>(null)
   const dragMovedRef = useRef(false)
   const [dragging, setDragging] = useState(false)
@@ -129,13 +159,12 @@ function CountryMap({ items, labels, placeMarkers, mosaic, view, balanced, onSel
   }, [labels, view])
   return (
     <div
-      ref={surfaceRef}
+      ref={setSurfaceNode}
       className={'map-pan-surface' + (dragging ? ' map-pan-surface-dragging' : '')}
       onPointerDown={startDrag}
       onPointerMove={moveDrag}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onWheel={(event) => { event.preventDefault(); onZoom(event.deltaY > 0 ? 0.5 : -0.5) }}
     >
       <MapCalloutOrbit
         items={items}
@@ -183,10 +212,26 @@ function CountryMap({ items, labels, placeMarkers, mosaic, view, balanced, onSel
 export function MapPage({ active, provinceAdcode }: { active: boolean; provinceAdcode: number | null }) {
   const [regions, setRegions] = useState<MapRegion[]>([])
   const [places, setPlaces] = useState<Place[]>([])
-  const [memories, setMemories] = useState<Record<number, { custom_image_url?: string; cover_logical_photo_id?: number }>>({})
+  const [memories, setMemories] = useState<Record<number, PlaceMemorySummary>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [mode, setMode] = useState<'split' | 'full'>(() => (localStorage.getItem('photolibrary.map-mode') === 'full' ? 'full' : 'split'))
+  const [mode, setModeState] = useState<'split' | 'full'>(() => {
+    try {
+      return localStorage.getItem('photolibrary.map-mode') === 'full' ? 'full' : 'split'
+    } catch {
+      return 'split'
+    }
+  })
+  const setMode = useCallback((next: 'split' | 'full') => {
+    setModeState(next)
+    try {
+      localStorage.setItem('photolibrary.map-mode', next)
+    } catch {}
+  }, [])
+  const provinceWheelRef = useWheelZoom<HTMLDivElement>((delta) =>
+    setProvinceZoom((value) => Math.max(1, Math.min(4, value + delta * 0.5))),
+  )
+  const [scope, setScope] = useState<'china' | 'world'>('china')
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [provinceZoom, setProvinceZoom] = useState(1)
@@ -207,20 +252,50 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const payload = await getMapRegions()
-      setRegions(payload.regions)
-      setPlaces((await getPlaces({ pageSize: 200 })).items)
-      const [coveragePayload, unlocatedPayload] = await Promise.all([
+      const [payload, placesPage, coveragePayload, unlocatedPayload] = await Promise.all([
+        getMapRegions(),
+        getPlaces({ pageSize: 200 }),
         getLocationCoverage(),
         getLogicalPhotos({ location: 'missing', page: 1, pageSize: 12 }),
       ])
+      setRegions(payload.regions)
+      setPlaces(placesPage.items)
       setCoverage(coveragePayload)
       setUnlocated(unlocatedPayload.items)
       setUnlocatedTotal(unlocatedPayload.total)
+      const allPlaceIds = Array.from(
+        new Set([
+          ...placesPage.items.map((item) => item.id),
+          ...payload.regions.flatMap((region) => region.places.map((p) => p.place_id)),
+        ]),
+      )
+      if (allPlaceIds.length > 0) {
+        getPlaceMemories(allPlaceIds)
+          .then((res) => {
+            const nextMemories: Record<number, PlaceMemorySummary> = {}
+            for (const entry of res.items) {
+              nextMemories[entry.place_id] = {
+                custom_image_url: entry.custom_image_url,
+                cover_logical_photo_id: entry.cover_logical_photo_id,
+                cover_thumbnail_url: entry.cover_thumbnail_url,
+              }
+            }
+            setMemories(nextMemories)
+          })
+          .catch(() => {})
+      }
     } catch (caught: unknown) { setError(caught instanceof Error ? caught.message : '加载地图失败') } finally { setLoading(false) }
   }, [])
   useEffect(() => { void load() }, [load])
   useEffect(() => { setProvinceCity(null); setProvinceZoom(1) }, [provinceAdcode])
+  useEffect(() => {
+    if (!active || mode !== 'full' || detailId !== null || assignIds !== null) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMode('split')
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [active, mode, detailId, assignIds, setMode])
   useEffect(() => {
     if (!selectedShape) { setCityFeatures([]); return }
     let cancelled = false
@@ -231,7 +306,7 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
     return () => { cancelled = true }
   }, [selectedShape])
 
-  const china = regions.filter((region) => (region.country ?? '中国') === '中国')
+  const china = regions.filter((region) => ['中国', 'china', '中华人民共和国'].includes((region.country ?? '中国').trim().toLowerCase()))
   const all = china.filter((region) => region.latitude !== null && region.longitude !== null && shapeFor(region))
   const view = useMemo(() => {
     const width = W / zoom
@@ -251,9 +326,15 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
   }
   const items: OrbitItem[] = all.map((region) => {
     const point = pointPercent(region)
-    return { id: shapeFor(region)?.adcode ?? 0, label: short(region.region) || region.key, meta: region.photo_count + ' 张照片 · ' + region.place_count + ' 个地点', covers: region.covers, x: point.x, y: point.y }
+    const topPlaceId = region.places[0]?.place_id
+    const regionCovers = topPlaceId ? applyMemoryCovers(topPlaceId, region.covers, memories) : region.covers
+    return { id: shapeFor(region)?.adcode ?? 0, label: short(region.region) || region.key, meta: region.photo_count + ' 张照片 · ' + region.place_count + ' 个地点', covers: regionCovers, x: point.x, y: point.y }
   })
-  const visible = mode === 'full' ? items : [...items].sort((left, right) => right.meta.localeCompare(left.meta)).slice(0, 5)
+  const visible = mode === 'full'
+    ? items
+    : [...items]
+        .sort((left, right) => (Number(right.meta.split(' ')[0]) || 0) - (Number(left.meta.split(' ')[0]) || 0))
+        .slice(0, 6)
   const placeMarkers = all.flatMap((region) => {
     const adcode = shapeFor(region)?.adcode
     if (!adcode) return []
@@ -287,15 +368,17 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
     const provinceView = [bbox[0] + (bbox[2] - bbox[0]) * (1 - 1 / provinceZoom) / 2, bbox[1] + (bbox[3] - bbox[1]) * (1 - 1 / provinceZoom) / 2, (bbox[2] - bbox[0]) / provinceZoom, (bbox[3] - bbox[1]) / provinceZoom].join(' ')
     const provinceItems: OrbitItem[] = provincePlaces.map((place) => {
       const point = project(place.longitude as number, place.latitude as number)
-      return { id: place.id, label: place.name, meta: place.photo_count + ' 张照片', covers: place.covers ?? [], x: ((point.x - selectedShape.bbox[0]) / (selectedShape.bbox[2] - selectedShape.bbox[0])) * 100, y: ((point.y - selectedShape.bbox[1]) / (selectedShape.bbox[3] - selectedShape.bbox[1])) * 100 }
+      return { id: place.id, label: place.name, meta: place.photo_count + ' 张照片', covers: applyMemoryCovers(place.id, place.covers ?? [], memories), x: ((point.x - selectedShape.bbox[0]) / (selectedShape.bbox[2] - selectedShape.bbox[0])) * 100, y: ((point.y - selectedShape.bbox[1]) / (selectedShape.bbox[3] - selectedShape.bbox[1])) * 100 }
     })
     return (
       <main className={'main-content map-page' + (mode === 'full' ? ' map-page-full' : '')}>
-        <button type="button" className="map-province-back" onClick={() => { window.location.hash = '#/map' }}>← 返回中国地图</button>
+        {mode === 'full' && (
+          <button type="button" className="map-province-back" onClick={() => { window.location.hash = '#/map' }}>← 返回中国地图</button>
+        )}
         {mode === 'full' && (
           <div className="map-fixed-switch"><button type="button" onClick={() => setMode('split')}>信息 + 地图</button><button type="button" className="map-view-active" onClick={() => setMode('full')}>全屏地图</button></div>
         )}
-        <div className="library-heading"><div><h1>{selectedShape.name}</h1><p className="page-subtitle">{region ? region.photo_count + ' 张照片 · ' + region.place_count + ' 个地点' : '暂无照片'}</p></div><div className="map-view-switch"><button type="button" onClick={() => { window.location.hash = '#/map' }}>← 中国地图</button><button type="button" className={mode === 'full' ? 'map-view-active' : ''} onClick={() => setMode(mode === 'full' ? 'split' : 'full')}>{mode === 'full' ? '退出全屏' : '全屏地图'}</button></div></div>
+        <div className="library-heading"><div><p className="eyebrow">PhotoLibrary · 省内地图</p><h1>{selectedShape.name}</h1><p className="page-subtitle">{region ? region.photo_count + ' 张照片 · ' + region.place_count + ' 个地点' : '暂无照片'}</p></div><div className="map-view-switch"><button type="button" onClick={() => { window.location.hash = '#/map' }}>← 返回中国地图</button><button type="button" className={mode === 'full' ? 'map-view-active' : ''} onClick={() => setMode(mode === 'full' ? 'split' : 'full')}>{mode === 'full' ? '退出全屏' : '全屏地图'}</button></div></div>
         <div className="province-footprint-head">
           <div className="province-footprint-copy">
             <span className="footprint-kicker">PROVINCE FOOTPRINT · 省内足迹</span>
@@ -313,7 +396,7 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
           <button type="button" onClick={() => setProvinceZoom((value) => Math.min(4, value + 0.5))}>＋</button>
           <button type="button" className="map-zoom-reset" onClick={() => setProvinceZoom(1)}>重置</button>
         </div>
-        <div className="province-map-card" onWheel={(event) => { event.preventDefault(); setProvinceZoom((value) => Math.max(1, Math.min(4, value + (event.deltaY > 0 ? -0.5 : 0.5)))) }}>
+        <div ref={provinceWheelRef} className="province-map-card">
         <MapCalloutOrbit items={provinceItems} balanced onSelect={(placeId) => { window.location.hash = '#/places/' + placeId }} onWheelZoom={(delta) => setProvinceZoom((value) => Math.max(1, Math.min(4, value + delta * 0.5)))} map={<div className="map-canvas"><div className="map-mosaic">{mosaicOf(all, memories).map((url) => <img key={url} src={url} alt="" />)}</div><svg className="province-map" viewBox={provinceView} preserveAspectRatio="xMidYMid meet">{CHINA_PROVINCES.map((shape) => <path key={shape.adcode} d={shape.path} className={shape.adcode === selectedShape.adcode ? 'province-shape province-shape-focus' : 'province-shape province-shape-neighbor'} />)}{cityFeatures.map((feature, index) => <path key={'city-' + index} d={cityPath(feature)} className="city-shape" />)}
               {cityStats.map(([city, count]) => {
                 const cityPlaces = provincePlaces.filter((place) => (place.city || '未标注城市') === city)
@@ -340,18 +423,46 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
             </button>
           ))}
         </div>
-        {detailId !== null && <PhotoDetailDialog logicalPhotoId={detailId} onClose={() => setDetailId(null)} />}
+        {detailId !== null && <PhotoDetailDialog logicalPhotoId={detailId} onClose={() => setDetailId(null)} onLocationChanged={() => void load()} />}
       </main>
     )
   }
 
   return (
-    <main className={'main-content map-page' + (mode === 'full' ? ' map-page-full' : '')}>
-      {mode === 'full' && <div className="map-fixed-switch"><button type="button" onClick={() => setMode('split')}>信息 + 地图</button><button type="button" className="map-view-active" onClick={() => setMode('full')}>全屏地图</button></div>}
-      <div className="library-heading"><div><h1>地图</h1><p className="page-subtitle">按住地图拖动 · 滚轮或按钮缩放 · 点击省份查看</p></div><div className="map-view-switch"><button type="button" className={mode === 'split' ? 'map-view-active' : ''} onClick={() => setMode('split')}>信息 + 地图</button><button type="button" className={mode === 'full' ? 'map-view-active' : ''} onClick={() => setMode('full')}>全屏地图</button></div></div>
+    <main className={'main-content map-page' + (mode === 'full' && scope === 'china' ? ' map-page-full' : '')}>
+      {mode === 'full' && scope === 'china' && <div className="map-fixed-switch"><button type="button" onClick={() => setMode('split')}>信息 + 地图</button><button type="button" className="map-view-active" onClick={() => setMode('full')}>全屏地图</button></div>}
+      <div className="library-heading">
+        <div>
+          <p className="eyebrow">PhotoLibrary · 地理足迹</p>
+          <h1>地图</h1>
+          <p className="page-subtitle">
+            {scope === 'china'
+              ? '按住地图拖动 · 滚轮或按钮缩放 · 点击省份下钻查看城市与地点'
+              : '全球视角总览跨国与跨地区旅行足迹 · 支持国家 → 省州/城市 → 地点逐级下钻'}
+          </p>
+        </div>
+        <div className="heading-actions">
+          <div className="segmented-switch" role="tablist" aria-label="地图范围">
+            <button type="button" role="tab" aria-selected={scope === 'china'} className={scope === 'china' ? 'segmented-active' : ''} onClick={() => setScope('china')}>中国地图</button>
+            <button type="button" role="tab" aria-selected={scope === 'world'} className={scope === 'world' ? 'segmented-active' : ''} onClick={() => { setScope('world'); setMode('split') }}>世界足迹</button>
+          </div>
+          {scope === 'china' && (
+            <div className="map-view-switch">
+              <button type="button" className={mode === 'split' ? 'map-view-active' : ''} onClick={() => setMode('split')}>信息 + 地图</button>
+              <button type="button" className={mode === 'full' ? 'map-view-active' : ''} onClick={() => setMode('full')}>全屏地图</button>
+            </div>
+          )}
+        </div>
+      </div>
       {loading && <p className="loading-state">正在加载地图…</p>}
       {error && <p className="inline-error">{error}</p>}
-      {!loading && !error && (
+      {!loading && !error && scope === 'world' && (
+        <WorldFootprintStage
+          regions={regions}
+          onOpenChinaMap={() => setScope('china')}
+        />
+      )}
+      {!loading && !error && scope === 'china' && (
         <div className="footprint-summary" aria-label="足迹总览">
           <span className="footprint-kicker">MY FOOTPRINT · 我的足迹</span>
           <strong>已点亮 {all.length} 个省份</strong>
@@ -359,7 +470,7 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
           <p>{all.reduce((sum, region) => sum + region.photo_count, 0).toLocaleString()} 张照片 · {places.length} 个地点 · {all.length}/{CHINA_PROVINCES.length} 省份</p>
         </div>
       )}
-      {!loading && !error && (
+      {!loading && !error && scope === 'china' && (
         <CountryMap
           items={visible}
           labels={items}
@@ -372,7 +483,7 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
           onZoom={(delta) => setZoom((value) => Math.min(3, Math.max(1, value + delta * 0.5)))}
         />
       )}
-      {!loading && !error && (
+      {!loading && !error && scope === 'china' && (
         <div className="map-zoom-controls map-zoom-floating" role="group" aria-label="地图缩放">
           <button type="button" onClick={() => setZoom((value) => Math.max(1, value - 0.5))}>−</button>
           <span className="map-zoom-label">{zoom.toFixed(1)}×</span>
@@ -384,36 +495,43 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
         <>
           <section className="coverage-panel">
             <div className="coverage-stats">
-              <div><strong>{(coverage?.logical_photos ?? all.reduce((sum, region) => sum + region.photo_count, 0)).toLocaleString()}</strong><span>照片</span></div>
-              <div><strong>{coverage?.located_logical_photos ?? all.reduce((sum, region) => sum + region.photo_count, 0)}</strong><span>已识别地点</span></div>
-              <div className="coverage-warning"><strong>{coverage?.without_location ?? unlocatedTotal}</strong><span>未识别</span></div>
+              <div><strong>{(coverage?.logical_photos ?? all.reduce((sum, region) => sum + region.photo_count, 0)).toLocaleString()}</strong><span>照片总数</span></div>
+              <div><strong>{(coverage?.located_logical_photos ?? all.reduce((sum, region) => sum + region.photo_count, 0)).toLocaleString()}</strong><span>已识别地点</span></div>
+              <div className={(coverage?.without_location ?? unlocatedTotal) > 0 ? 'coverage-warning' : ''}><strong>{(coverage?.without_location ?? unlocatedTotal).toLocaleString()}</strong><span>未识别</span></div>
             </div>
-            <div className="coverage-actions">
-              <button type="button" className="button-primary" disabled={recognitionBusy} onClick={async () => {
-                setRecognitionBusy(true)
-                setRecognitionError(null)
-                try {
-                  const result = await runLocationRecognition(50)
-                  setRecognitionMessage('自动识别完成：' + result.geocoded + ' 张，建议 ' + result.suggested + ' 条，仍有 ' + result.remaining_without_location + ' 张未识别。')
-                  await load()
-                } catch (caught: unknown) {
-                  setRecognitionError(caught instanceof Error ? caught.message : '自动识别失败')
-                } finally { setRecognitionBusy(false) }
-              }}>{recognitionBusy ? '正在识别…' : '自动识别地点'}</button>
-            </div>
+            {(coverage?.without_location ?? unlocatedTotal) > 0 && (
+              <div className="coverage-actions">
+                <button type="button" className="button-primary" disabled={recognitionBusy} onClick={async () => {
+                  setRecognitionBusy(true)
+                  setRecognitionError(null)
+                  try {
+                    const result = await runLocationRecognition(50)
+                    setRecognitionMessage('自动识别完成：' + result.geocoded + ' 张，建议 ' + result.suggested + ' 条，仍有 ' + result.remaining_without_location + ' 张未识别。')
+                    await load()
+                  } catch (caught: unknown) {
+                    setRecognitionError(caught instanceof Error ? caught.message : '自动识别失败')
+                  } finally { setRecognitionBusy(false) }
+                }}>{recognitionBusy ? '正在识别…' : '自动识别地点'}</button>
+              </div>
+            )}
             {recognitionMessage && <p className="batch-message">{recognitionMessage}</p>}
             {recognitionError && <p className="inline-error">{recognitionError}</p>}
           </section>
 
-          <section className="unlocated-panel">
-            <div className="unlocated-head">
-              <h2>未识别地点的照片 <span className="unlocated-count">{unlocatedTotal}</span></h2>
-              <div className="unlocated-actions">
-                <button type="button" className="button-secondary" onClick={() => setSelectedPhotoIds(unlocated.map((item) => item.id))}>全选本页</button>
-                {selectedPhotoIds.length > 0 && <button type="button" className="button-primary" onClick={() => setAssignIds(selectedPhotoIds)}>分配地点（{selectedPhotoIds.length}）</button>}
-              </div>
+          {unlocated.length === 0 ? (
+            <div className="all-located-banner" role="status">
+              <span className="all-located-dot" aria-hidden="true">✓</span>
+              <span>全部照片均已关联拍摄地点，可在上方中国地图或世界足迹中自由浏览。</span>
             </div>
-            {unlocated.length === 0 ? <p className="empty-state">全部照片都已分配地点。</p> : (
+          ) : (
+            <section className="unlocated-panel">
+              <div className="unlocated-head">
+                <h2>未识别地点的照片 <span className="unlocated-count">{unlocatedTotal}</span></h2>
+                <div className="unlocated-actions">
+                  <button type="button" className="button-secondary" onClick={() => setSelectedPhotoIds(unlocated.map((item) => item.id))}>全选本页</button>
+                  {selectedPhotoIds.length > 0 && <button type="button" className="button-primary" onClick={() => setAssignIds(selectedPhotoIds)}>分配地点（{selectedPhotoIds.length}）</button>}
+                </div>
+              </div>
               <div className="unlocated-list">
                 {unlocated.map((item) => {
                   const url = logicalThumb(item)
@@ -429,8 +547,8 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
                   )
                 })}
               </div>
-            )}
-          </section>
+            </section>
+          )}
 
           <div className="map-columns">
             <section className="map-list-card"><h2>有照片的省份</h2><ul className="map-aggregate-list">{all.map((region) => { const adcode = shapeFor(region)?.adcode; return <li key={region.key}><button type="button" className="map-region-link" onClick={() => { if (adcode) window.location.hash = '#/map/' + adcode }}>{[region.country, region.region].filter(Boolean).join(' · ')} →</button><span className="map-count">{region.photo_count} 张照片 · {region.place_count} 个地点</span></li> })}</ul></section>
@@ -438,7 +556,7 @@ export function MapPage({ active, provinceAdcode }: { active: boolean; provinceA
           </div>
         </>
       )}
-      {detailId !== null && <PhotoDetailDialog logicalPhotoId={detailId} onClose={() => setDetailId(null)} />}
+      {detailId !== null && <PhotoDetailDialog logicalPhotoId={detailId} onClose={() => setDetailId(null)} onLocationChanged={() => void load()} />}
       {assignIds !== null && <AssignPlaceDialog logicalPhotoIds={assignIds} selectedPhotos={unlocated.filter((item) => assignIds.includes(item.id)).map((item) => ({ id: item.id, capture_time: item.representative.capture_time }))} onClose={() => setAssignIds(null)} onApplied={(message) => { setAssignIds(null); setSelectedPhotoIds([]); setRecognitionMessage(message); void load() }} />}
     </main>
   )

@@ -637,9 +637,9 @@ html[data-theme='dark'] .map-fixed-switch .map-view-active { background: #3f6b51
 .footprint-summary { left: auto !important; right: 46px !important; top: 154px !important; }
 .map-page-full .footprint-summary { left: 18px !important; right: auto !important; top: 18px !important; }
 
-/* --- 2K / large desktop map layout --- */
-@media (min-width: 1900px) {
-  .map-page:not(.map-page-full) .map-pan-surface { max-width: 2200px !important; min-height: 700px; }
+/* --- 2K / large desktop map layout (>= 2200px so 1920x1080 stays comfortable) --- */
+@media (min-width: 2200px) {
+  .map-page:not(.map-page-full) .map-pan-surface { max-width: 2200px !important; min-height: 660px; }
   .map-page:not(.map-page-full) .province-map-card { max-width: 2200px !important; }
   .map-page:not(.map-page-full) .china-map-canvas { max-width: 2200px !important; }
   .map-page:not(.map-page-full) .footprint-summary { right: 70px !important; top: 112px !important; width: 270px; }

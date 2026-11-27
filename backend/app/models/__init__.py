@@ -1,4 +1,4 @@
-from app.models.album import Album, AlbumPhoto
+from app.models.album import Album, AlbumPhoto, SmartAlbum
 from app.models.app_settings import AppSetting
 from app.models.auto_tagging import AutoTagProcessed, PhotoTagSuggestion
 from app.models.embedding import PhotoChecksum, PhotoEmbedding
@@ -25,6 +25,7 @@ __all__ = (
     "LOCATION_SOURCES",
     "Album",
     "AlbumPhoto",
+    "SmartAlbum",
     "Trip",
     "TripPhoto",
     "AppSetting",

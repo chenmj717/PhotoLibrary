@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import DATABASE_PATH, PROJECT_ROOT, get_db
-from app.models.album import Album
+from app.models.album import Album, SmartAlbum
 from app.models.logical_photo import LogicalPhoto, LogicalPhotoMember
 from app.models.photo import Photo
 from app.models.place import LogicalPhotoLocation, LogicalPhotoLocationClear, Place
@@ -50,6 +50,7 @@ def get_settings(db: Session = Depends(get_db)) -> SettingsResponse:
         )
         or 0,
         albums=db.scalar(select(func.count()).select_from(Album)) or 0,
+        smart_albums=db.scalar(select(func.count()).select_from(SmartAlbum)) or 0,
         trips=db.scalar(select(func.count()).select_from(Trip)) or 0,
     )
 

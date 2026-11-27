@@ -287,7 +287,7 @@ function selectMilestones(
     return true
   }
   // Seed one representative day per travel chapter. This guarantees every
-  // chapter (including smaller ones such as 榛勫北) gets a photo card.
+  // chapter (including smaller ones such as 黄山) gets a photo card.
   const chapters = buildAutoChapters(points.map((point) => point.day))
   for (const chapter of chapters) {
     const keys = new Set(chapter.days.map((day) => day.key))
@@ -1076,6 +1076,17 @@ export function TimelineRiver({
     setHoveredDay(null)
   }, [orientation, orientationEpoch])
 
+  useEffect(() => {
+    if (!isVertical) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (document.querySelector('.modal-backdrop, .detail-backdrop')) return
+      changeOrientation('horizontal')
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [isVertical])
+
   const renameChapter = (chapter: Chapter) => {
     if (typeof window === 'undefined' || typeof window.prompt !== 'function') return
     const current = chapter.customName ?? ''
@@ -1167,6 +1178,16 @@ export function TimelineRiver({
           <span className="tr-scale-note">
             {layout.level === 0 ? '全览' : '第 ' + (layout.level + 1) + ' 级视图'}
           </span>
+          {isVertical && (
+            <button
+              type="button"
+              className="button-secondary tr-exit-fullscreen-btn"
+              onClick={() => changeOrientation('horizontal')}
+              title="按 Esc 或点击返回横向常规视图"
+            >
+              退出全屏
+            </button>
+          )}
         </div>
       </div>
 
@@ -1192,7 +1213,7 @@ export function TimelineRiver({
               title="重命名章节"
               onClick={() => renameChapter(chapter)}
             >
-              ✕
+              ✎
             </button>
             <button
               type="button"
@@ -1235,7 +1256,7 @@ export function TimelineRiver({
             height={layout.height}
             viewBox={'0 0 ' + layout.width + ' ' + layout.height}
             role="img"
-            aria-label="鏃堕棿闀挎渤锛氱湡瀹炴棩鏈熼棿璺濓紝娌抽潰璧蜂紡琛ㄧず姣忔棩鐓х墖鏁伴噺锛屽惈鏃呰绔犺妭"
+            aria-label="时间长河：真实日期间距，河面起伏表示每日照片数量，含旅行章节"
           >
             <defs>
               <linearGradient id={riverFillId} x1="0" y1="0" x2={isVertical ? '1' : '0'} y2={isVertical ? '0' : '1'}>
@@ -1482,9 +1503,9 @@ export function TimelineRiver({
       </div>
 
       <div className="tr-scrollbar">
-        <span className="tr-scroll-hint">骞崇Щ娌虫祦</span>
-        <input type="range" min={0} max={Math.max(0, maxScroll)} value={Math.min(scrollPosition, Math.max(0, maxScroll))} onChange={(event) => { const value = Number(event.target.value); const element = viewportRef.current; if (element) { if (orientation === 'vertical') element.scrollTop = value; else element.scrollLeft = value } setScrollPosition(value) }} aria-label="骞崇Щ娌虫祦" />
-        <span className="tr-scroll-pct">{Math.round((Math.min(scrollPosition, maxScroll) / Math.max(1, maxScroll)) * 100)}%</span>
+        <span className="tr-scroll-hint">{isVertical ? '浏览河流' : '平移河流'}</span>
+        <input type="range" min={0} max={Math.max(0, maxScroll)} value={Math.min(scrollPosition, Math.max(0, maxScroll))} onChange={(event) => { const value = Number(event.target.value); const element = viewportRef.current; if (element) { if (orientation === 'vertical') element.scrollTop = value; else element.scrollLeft = value } setScrollPosition(value) }} aria-label={isVertical ? '浏览河流' : '平移河流'} />
+        <span className="tr-scroll-pct">{scrollPercentage}%</span>
       </div>
     </div>
   )

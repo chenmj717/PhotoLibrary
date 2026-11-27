@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { resolveApiUrl } from '../api/client'
 import { getDuplicates } from '../api/duplicates'
 import type { DuplicateGroup } from '../api/duplicates'
+import { PhotoDetailDialog } from '../components/PhotoDetailDialog'
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '未知接口错误'
@@ -12,6 +13,7 @@ export function DuplicatesPage({ active }: { active: boolean }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [threshold, setThreshold] = useState(0.96)
+  const [detailState, setDetailState] = useState<{ ids: number[]; index: number } | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -28,6 +30,7 @@ export function DuplicatesPage({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (active) void load()
+    else setDetailState(null)
   }, [active, load])
 
   return (
@@ -77,8 +80,19 @@ export function DuplicatesPage({ active }: { active: boolean }) {
                 <span className="duplicate-hint">保留哪张由你决定，程序不会删除原图</span>
               </header>
               <div className="duplicate-grid">
-                {group.items.map((item) => (
-                  <article className="duplicate-item" key={item.logical_photo_id}>
+                {group.items.map((item, itemIdx) => (
+                  <button
+                    type="button"
+                    className="duplicate-item duplicate-item-btn"
+                    key={item.logical_photo_id}
+                    onClick={() =>
+                      setDetailState({
+                        ids: group.items.map((entry) => entry.logical_photo_id),
+                        index: itemIdx,
+                      })
+                    }
+                    title={`点击查看 ${item.file_name} 详情与路径`}
+                  >
                     {item.representative.thumbnail_url ? (
                       <img
                         src={resolveApiUrl(item.representative.thumbnail_url)}
@@ -88,14 +102,32 @@ export function DuplicatesPage({ active }: { active: boolean }) {
                     ) : (
                       <div className="duplicate-thumb-empty">无预览</div>
                     )}
-                    <span className="duplicate-name" title={item.file_name}>{item.file_name}</span>
+                    <span className="duplicate-name">{item.file_name}</span>
                     <span className="settings-note">{item.capture_time?.slice(0, 10) ?? '日期未知'}</span>
-                  </article>
+                  </button>
                 ))}
               </div>
             </section>
           ))}
         </div>
+      )}
+
+      {detailState !== null && detailState.ids[detailState.index] !== undefined && (
+        <PhotoDetailDialog
+          logicalPhotoId={detailState.ids[detailState.index]}
+          onClose={() => setDetailState(null)}
+          onPrev={
+            detailState.index > 0
+              ? () => setDetailState((cur) => (cur ? { ...cur, index: cur.index - 1 } : null))
+              : undefined
+          }
+          onNext={
+            detailState.index + 1 < detailState.ids.length
+              ? () => setDetailState((cur) => (cur ? { ...cur, index: cur.index + 1 } : null))
+              : undefined
+          }
+          positionLabel={`组内 ${detailState.index + 1} / ${detailState.ids.length}`}
+        />
       )}
     </main>
   )

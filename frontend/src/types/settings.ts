@@ -6,6 +6,7 @@ export interface SettingsCounts {
   logical_photo_locations: number
   logical_photo_location_clears: number
   albums: number
+  smart_albums?: number
   trips: number
 }
 

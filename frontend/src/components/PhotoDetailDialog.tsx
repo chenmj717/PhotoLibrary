@@ -20,6 +20,9 @@ interface PhotoDetailDialogProps {
   onClose: () => void
   onFavoriteChanged?: (logicalPhotoId: number, favorite: boolean) => void
   onLocationChanged?: () => void
+  onPrev?: () => void
+  onNext?: () => void
+  positionLabel?: string
 }
 
 function readableRole(member: LogicalPhotoMember): string {
@@ -108,6 +111,9 @@ export function PhotoDetailDialog({
   onClose,
   onFavoriteChanged,
   onLocationChanged,
+  onPrev,
+  onNext,
+  positionLabel,
 }: PhotoDetailDialogProps) {
   const [detail, setDetail] = useState<LogicalPhotoDetail | null>(null)
   const [selectedPhotoId, setSelectedPhotoId] = useState<number | null>(null)
@@ -266,14 +272,24 @@ export function PhotoDetailDialog({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
+        return
+      }
+      if (!typing && event.key === 'ArrowLeft' && onPrev) {
+        event.preventDefault()
+        onPrev()
+      } else if (!typing && event.key === 'ArrowRight' && onNext) {
+        event.preventDefault()
+        onNext()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [onClose, onPrev, onNext])
 
   const changeFavorite = async () => {
     if (favorite === null || savingPreference) return
@@ -329,12 +345,23 @@ export function PhotoDetailDialog({
       className="detail-backdrop"
       onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
     >
-      <section className="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="photo-detail-title">
+      <section className="detail-dialog detail-dialog-workbench" role="dialog" aria-modal="true" aria-labelledby="photo-detail-title">
         <header className="detail-header">
-          <h2 id="photo-detail-title">{detail?.representative.file_name ?? '照片详情'}</h2>
-          {isLivePhoto && <span className="detail-live-badge">LIVE</span>}
-          {isVideo && <span className="detail-live-badge">视频</span>}
-          <button ref={closeButton} type="button" className="detail-close" onClick={onClose} aria-label="关闭照片详情">关闭</button>
+          <div className="detail-header-title">
+            <h2 id="photo-detail-title">{detail?.representative.file_name ?? '照片详情'}</h2>
+            {isLivePhoto && <span className="detail-live-badge">LIVE</span>}
+            {isVideo && <span className="detail-live-badge">视频</span>}
+            {positionLabel && <span className="detail-pos-badge">{positionLabel}</span>}
+          </div>
+          <div className="detail-header-actions">
+            {(onPrev || onNext) && (
+              <div className="detail-step-nav" role="group" aria-label="切换前后照片">
+                <button type="button" className="detail-nav-btn" onClick={onPrev} disabled={!onPrev} title="上一张 (←)" aria-label="上一张照片">←</button>
+                <button type="button" className="detail-nav-btn" onClick={onNext} disabled={!onNext} title="下一张 (→)" aria-label="下一张照片">→</button>
+              </div>
+            )}
+            <button ref={closeButton} type="button" className="detail-close" onClick={onClose} aria-label="关闭照片详情">关闭</button>
+          </div>
         </header>
 
         {loading && <p className="detail-message" role="status">正在加载照片…</p>}
@@ -348,8 +375,11 @@ export function PhotoDetailDialog({
         )}
 
         {!loading && detail && selectedMember && (
-          <>
+          <div className="detail-workbench">
             <div className="detail-preview">
+              {onPrev && (
+                <button type="button" className="detail-stage-arrow detail-stage-prev" onClick={onPrev} aria-label="上一张照片" title="上一张 (←)">‹</button>
+              )}
               {showVideo && motionMember ? (
                 <video
                   key={motionMember.photo_id}
@@ -390,6 +420,9 @@ export function PhotoDetailDialog({
                 <button type="button" className="detail-motion-stop" onClick={() => setShowMotion(false)}>
                   只看照片
                 </button>
+              )}
+              {onNext && (
+                <button type="button" className="detail-stage-arrow detail-stage-next" onClick={onNext} aria-label="下一张照片" title="下一张 (→)">›</button>
               )}
             </div>
 
@@ -570,7 +603,7 @@ export function PhotoDetailDialog({
                 </div>
               </div>
             </div>
-          </>
+          </div>
         )}
       </section>
       {showAssignPlace && (
